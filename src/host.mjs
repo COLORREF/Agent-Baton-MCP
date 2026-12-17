@@ -5,8 +5,10 @@ import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {CodeBuddy} from './codebuddy.mjs'
-import {pipe,dir,idle,sign,nonce,check,cfg} from './config.mjs'
+import {pipe,dir,idle,sign,nonce,check,selectHarness} from './config.mjs'
+import {WorkBuddy} from './workbuddy.mjs'
 
+const key=(harness,id)=>JSON.stringify([harness,id])
 const projects=new Map(),runs=new Map(),active=new Map(),busy=new Set()
 const events=new EventEmitter()
 events.setMaxListeners(0)
@@ -16,20 +18,21 @@ function save(){
   fs.renameSync(journal+'.tmp',journal)
 }
 function update(run,state,fields={}){
-  projects.get(run.cwd)?.then(app=>app.log([state,run.run_id,run.model].join(' ')),()=>{})
+  projects.get(key(run.harness,run.cwd))?.then(app=>app.log([state,run.run_id,run.model].join(' ')),()=>{})
   Object.assign(run,fields,{state,updated:new Date().toISOString()})
   save()
   events.emit('change')
 }
-async function project(cwd){
-  check()
-  let job=projects.get(cwd)
-  if(job && (await job).dead)projects.delete(cwd)
-  if(!projects.has(cwd)){
-    const app=new CodeBuddy(cwd)
-    projects.set(cwd,app.start().catch(e=>{app.stop();projects.delete(cwd);throw e}))
+async function project(cwd,harness){
+  if(harness==='codebuddy')check()
+  const id=key(harness,cwd)
+  const job=projects.get(id)
+  if(job && (await job).dead && projects.get(id)===job)projects.delete(id)
+  if(!projects.has(id)){
+    const app=harness==='workbuddy'?new WorkBuddy(cwd):new CodeBuddy(cwd)
+    projects.set(id,app.start().catch(e=>{app.stop();projects.delete(id);throw e}))
   }
-  return projects.get(cwd)
+  return projects.get(id)
 }
 function get(id){
   const run=runs.get(id)
@@ -90,11 +93,12 @@ async function execute(run,conn,message,app,shouldOpen){
       }
     })
     show()
+    app.checkResult?.(result,text)
     const reason=result?.stopReason
     update(run,reason==='cancelled'?'cancelled':reason==='end_turn'?'turn_ended':'incomplete',
       {reason,summary:text,failed_tools:failed.size,reported_diffs:[...files].slice(0,60),action:undefined})
   }catch(e){update(run,'interrupted',{error:e.message,action:undefined})}
-  finally{active.delete(run.run_id);busy.delete(sessionId)}
+  finally{active.delete(run.run_id);busy.delete(key(run.harness,sessionId))}
 }
 async function dispatch(name,a,signal){
   switch(name){
@@ -105,28 +109,38 @@ async function dispatch(name,a,signal){
       const cwd=fs.realpathSync.native(a.cwd)
       if(!fs.statSync(cwd).isDirectory())throw Error('Not a directory')
       if(a.session_id!==undefined && (typeof a.session_id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(a.session_id)))throw Error('Invalid session id')
-      if(a.session_id && busy.has(a.session_id))throw Error('Session busy')
-      if(a.session_id)busy.add(a.session_id)
+      const previous=a.session_id&&[...runs.values()].reverse().find(r=>r.session_id===a.session_id&&r.cwd===cwd)
+      const harness=selectHarness(a.harness??previous?.harness)
+      const lock=key(harness,a.session_id)
+      if(a.session_id && busy.has(lock))throw Error('Session busy')
+      if(a.session_id)busy.add(lock)
       try{
-        const app=await project(cwd)
+        const app=await project(cwd,harness)
+        const cfg=app.options
         const model=name==='models'?undefined:a.model||(!a.session_id&&cfg.defaultModel)
         const conn=await app.session(a.session_id,model)
         if(name==='models'){
-          busy.delete(a.session_id)
-          return {session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,models:conn.models}
+          busy.delete(lock)
+          return {harness,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,models:conn.models}
         }
-        const run={run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:app.url}
+        const run={harness,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:harness==='codebuddy'?app.url:undefined}
         runs.set(run.run_id,run)
         update(run,'running')
-        busy.add(conn.sessionId)
+        busy.add(key(harness,conn.sessionId))
         void execute(run,conn,a.message,app,cfg.openWeb!==false&&!a.session_id)
         return run
-      }catch(e){busy.delete(a.session_id);throw e}
+      }catch(e){busy.delete(lock);throw e}
     }
     case 'wait':return wait(a.run_ids,a.timeout_ms,signal)
-    case 'history':return [...runs.values()].filter(x=>!a.cwd||x.cwd===a.cwd).slice(-20).reverse().map(({summary,...x})=>x)
+    case 'history':{
+      const cwd=a.cwd&&fs.existsSync(a.cwd)?fs.realpathSync.native(a.cwd):a.cwd
+      return [...runs.values()].filter(x=>(!cwd||x.cwd===cwd)&&(!a.harness||x.harness===a.harness))
+        .slice(-20).reverse().map(({summary,...x})=>x)
+    }
     case 'open':{
-      const app=await project(get(a.run_id).cwd)
+      const run=get(a.run_id)
+      if(run.harness==='workbuddy')throw Error('WorkBuddy 暂不支持 baton_open，请使用 baton_wait 获取结果。')
+      const app=await project(run.cwd,run.harness)
       app.open()
       return {web_url:app.url,session_id:get(a.run_id).session_id}
     }
@@ -198,6 +212,7 @@ server.listen(pipe,()=>{
   if(fs.existsSync(journal)){
     for(const r of JSON.parse(fs.readFileSync(journal,'utf8'))){
       if(['running','needs_input'].includes(r.state))Object.assign(r,{state:'interrupted',action:undefined})
+      r.harness??='codebuddy'
       runs.set(r.run_id,r)
     }
     save()

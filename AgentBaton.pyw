@@ -64,12 +64,43 @@ def workspace():
     return folder
 
 
-def query_models(command):
+def cli_env(directory=None):
+    env = {**os.environ, "DISABLE_AUTOUPDATER": "1",
+           "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "1" if directory else "0"}
+    if directory:
+        env.update(CODEBUDDY_CONFIG_DIR=str(directory), WORKBUDDY_CONFIG_DIR=str(directory))
+    return env
+
+
+def query_models(command, directory=None):
+    if directory:
+        # Lite-WB exposes the model list over HTTP ACP, not stdio on 5.13.1.
+        source = """import {CodeBuddy} from './src/codebuddy.mjs'
+        const app=new CodeBuddy(process.argv[2],{})
+        const timer=setTimeout(()=>{app.stop();process.exit(1)},90000)
+        app.entry=process.argv[1]
+        app.env={CODEBUDDY_FORCE_LITE_WB_BUNDLE:'1'}
+        try {
+          await app.start({persist:false})
+          const {models,current}=await app.session()
+          console.log(JSON.stringify({ids:models.map(m=>m.id),current}))
+        } catch(e) {
+          console.log(JSON.stringify({error:e.message===app.login?'login':'models'}))
+        } finally {clearTimeout(timer);app.stop()}"""
+        response = sp.run([command[0], "--input-type=module", "-e", source, command[1], str(workspace())],
+                          env=cli_env(directory), cwd=ROOT, creationflags=HIDDEN,
+                          capture_output=True, timeout=100, check=True)
+        result = json.loads(response.stdout)
+        if result.get("error") == "login":
+            raise ValueError("请先点击内置 CLI 登录。")
+        if not result.get("ids"):
+            raise ValueError("无法获取模型。若显示已登录但认证失败，请退出内置 CLI 账号后重新登录。")
+        return result["ids"], result.get("current") or "未指定"
     # Local ACP handshake. Never issue session/prompt or approve a tool.
     cwd = workspace()
     proc = sp.Popen([*command, "--acp", "--no-session-persistence"], cwd=cwd, stdin=sp.PIPE, stdout=sp.PIPE,
                     stderr=sp.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                    creationflags=HIDDEN, env={**os.environ, "DISABLE_AUTOUPDATER": "1"})
+                    creationflags=HIDDEN, env=cli_env(directory))
     def send(number, method, params):
         proc.stdin.write(json.dumps(dict(jsonrpc="2.0", id=number, method=method, params=params)) + "\n")
         proc.stdin.flush()
@@ -86,7 +117,7 @@ def query_models(command):
             if not isinstance(msg, dict) or "method" in msg:
                 continue
             if "error" in msg:
-                raise ValueError("CodeBuddy 拒绝查询，请检查登录状态和 CLI 版本。")
+                raise ValueError("CLI 拒绝查询，请检查登录状态和 CLI 版本。")
             if msg.get("id") == 1:
                 send(2, "session/new", {"cwd": str(cwd), "mcpServers": []})
             elif msg.get("id") == 2:
@@ -119,8 +150,10 @@ def stop_host():
         raise ValueError("停止失败，请检查 Node.js 路径与宿主状态。")
 
 
-def account_request(command, action, method, cancel):
+def account_request(command, action, method, cancel, *, directory=None):
     """Use the official loopback account endpoints, never the interactive TUI."""
+    if directory and action not in ("status", "login", "logout"):
+        raise ValueError("内置 CLI 仅支持检测、登录和退出。")
     if action in ("logout", "switch"):
         stop_host()
     host = "127.0.0.1"
@@ -133,7 +166,7 @@ def account_request(command, action, method, cancel):
                      "--no-session-persistence"],
                     cwd=workspace(), creationflags=HIDDEN, stdin=sp.DEVNULL,
                     stdout=sp.DEVNULL, stderr=sp.DEVNULL,
-                    env={**os.environ, "SERVER__HOST": host, "DISABLE_AUTOUPDATER": "1",
+                    env={**cli_env(directory), "SERVER__HOST": host,
                          "CODEBUDDY_GATEWAY_PASSWORD": password})
 
     def request(endpoint):
@@ -146,7 +179,7 @@ def account_request(command, action, method, cancel):
                                   "Authorization": "Bearer " + password})
             r = conn.getresponse()
             if r.status != 200:
-                raise ValueError(f"CodeBuddy 账号接口返回 HTTP {r.status}，请刷新账号状态。")
+                raise ValueError(f"CLI 账号接口返回 HTTP {r.status}，请刷新账号状态。")
             return json.load(r)["data"]
         finally:
             conn.close()
@@ -191,7 +224,7 @@ def account_flow(request, state, action, method, cancel):
     if not state.get("loginPending"):
         result = request("login")
         if not result.get("success") or result.get("loginError"):
-            raise ValueError("无法启动 CodeBuddy 授权，请检查网络与所选站点。")
+            raise ValueError("无法启动 CLI 授权，请检查网络与所选站点。")
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if cancel.wait(1):
@@ -439,7 +472,184 @@ class CodeBuddyPage(ttk.Frame):
 
 
 # Register one page per adapter. Each page owns its schema and CLI actions.
-ADAPTERS = (CodeBuddyPage,)
+def workbuddy_entry(exe):
+    folder = exe.parent
+    if exe.name.lower() == "workbuddy.exe":
+        versions = folder / "versions"
+        folders = [v for v in versions.glob("*") if re.fullmatch(r"\d+(?:\.\d+)+", v.name)]
+        folders.sort(key=lambda v: tuple(map(int, v.name.split("."))), reverse=True)
+        folders.append(folder)
+    else:
+        folders = [folder]
+    for version in folders:
+        cli = version / "resources/app.asar.unpacked/cli"
+        if (cli / "bin/codebuddy").is_file() and (cli / "dist/codebuddy-lite-wb.mjs").is_file():
+            return cli / "bin/codebuddy"
+    raise ValueError("未找到内置精简版 CLI，请选择实际版本目录的 WorkBuddy-app.exe。")
+
+
+class WorkBuddyPage(ttk.Frame):
+    key, title = "workbuddy", "WorkBuddy"
+
+    def __init__(self, app):
+        super().__init__(app.tabs, padding=22)
+        self.app = app
+        self.enabled = tk.BooleanVar(self)
+        self.directory = tk.StringVar(self)
+        self.model = tk.StringVar(self)
+        ttk.Checkbutton(self, text="启用 WorkBuddy 内置 CLI", variable=self.enabled).pack(anchor="w", pady=(0, 8))
+        self.exe = tk.StringVar(self)
+        self.cancel = threading.Event()
+        label(self, "WorkBuddy 桌面程序").pack(anchor="w")
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=8)
+        ttk.Entry(row, textvariable=self.exe).pack(side="left", expand=True, fill="x")
+        ttk.Button(row, text="浏览…", command=self.browse).pack(side="left", padx=6)
+        self.path_label = label(self, "", True)
+        self.path_label.configure(wraplength=800)
+        self.path_label.pack(anchor="w")
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=(12, 0))
+        label(row, "CLI 配置目录  ").pack(side="left")
+        ttk.Combobox(row, textvariable=self.directory, values=[str(Path.home()/v) for v in (".workbuddy", ".codebuddy")]).pack(side="left", expand=True, fill="x")
+        ttk.Button(row, text="浏览…", command=self.browse_dir).pack(side="left", padx=6)
+        label(self, "登录、模型查询和会话存储共用此目录。委派项目由调用时的 cwd 指定。", True).pack(anchor="w")
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=(12, 0))
+        label(row, "默认模型 ID   ").pack(side="left")
+        self.models = ttk.Combobox(row, textvariable=self.model)
+        self.models.pack(side="left", expand=True, fill="x")
+        ttk.Button(row, text="查询模型", command=self.fetch).pack(side="left", padx=6)
+        self.state_label = label(self, "内置 CLI 状态待检测")
+        self.state_label.pack(anchor="w", pady=14)
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="刷新状态", command=self.check).pack(side="left")
+        self.site = ttk.Combobox(bar, values=("中国站", "国际站"), state="readonly", width=9)
+        self.site.current(0)
+        self.site.pack(side="left", padx=8)
+        ttk.Button(bar, text="内置 CLI 登录", command=lambda: self.check("login")).pack(side="left")
+        ttk.Button(bar, text="退出内置 CLI 账号", command=lambda: self.check("logout")).pack(side="left", padx=6)
+        self.cancel_btn = ttk.Button(bar, text="取消等待", command=self.cancel.set)
+        ttk.Button(bar, text="桌面端登录说明", command=self.instructions).pack(side="right")
+        label(self, "若显示已登录但委派提示认证失败，请先退出内置 CLI 账号，再重新登录。", True).pack(anchor="w", pady=(16, 4))
+        label(self, "CLI 可能与 CodeBuddy 共享账号。默认模型留空沿用原生设置，暂不支持桌面同步。", True).pack(anchor="w")
+        self.directory.trace_add("write", self.refresh_path)
+        self.exe.trace_add("write", self.refresh_path)
+        app.node_path.trace_add("write", self.refresh_path)
+
+    def instructions(self):
+        messagebox.showinfo("桌面端登录", "请手动打开 WorkBuddy，完成登录后在桌面端确认账号。此处的刷新仅查询内置 CLI。", parent=self)
+
+    def browse(self):
+        path = filedialog.askopenfilename(parent=self, title="选择 WorkBuddy.exe 或 WorkBuddy-app.exe",
+                                          filetypes=[("WorkBuddy", "*.exe")])
+        if path:
+            self.exe.set(path)
+
+    def browse_dir(self):
+        path = filedialog.askdirectory(parent=self, mustexist=True)
+        if path:
+            self.directory.set(path)
+
+    def config_dir(self):
+        path = Path(self.directory.get().strip())
+        if not path.is_absolute() or not path.is_dir():
+            raise ValueError("请选择已存在的 CLI 配置目录。")
+        return path
+
+    def command(self):
+        return [node(self.app.node_path.get().strip()), str(self.entry())]
+
+    def fetch(self):
+        command, directory = self.command(), self.config_dir()
+        def done(result):
+            if command == self.command() and directory == self.config_dir():
+                ids, current = result
+                self.models.configure(values=["", *ids])
+                self.app.status.set(f"已取得 {len(ids)} 个模型，当前模型 {current}。")
+        self.app.run("正在查询内置 CLI 模型…", lambda: query_models(command, directory), done)
+
+    def refresh_path(self, *_):
+        self.models.configure(values=())
+        self.state_label.configure(text="内置 CLI 状态待检测")
+        try:
+            text = str(self.entry())
+        except ValueError as exc:
+            text = str(exc)
+        self.path_label.configure(text=text)
+
+    def entry(self):
+        exe = Path(self.exe.get().strip())
+        if not exe.is_absolute() or exe.name.lower() not in ("workbuddy.exe", "workbuddy-app.exe") or not exe.is_file():
+            raise ValueError("请选择 WorkBuddy.exe 或 WorkBuddy-app.exe。")
+        return workbuddy_entry(exe)
+
+    def load(self, data):
+        default = Path(os.getenv("ProgramFiles", "C:/Program Files")) / "WorkBuddy/WorkBuddy.exe"
+        cfg = data.get(self.key, {})
+        self.exe.set(cfg.get("exe") or (str(default) if default.is_file() else ""))
+        self.enabled.set(cfg.get("enabled", False))
+        self.directory.set(cfg.get("configDir") or str(Path.home()/".workbuddy"))
+        self.model.set(cfg.get("defaultModel", ""))
+        self.initial = self.snapshot()
+
+    def snapshot(self):
+        return self.enabled.get(), self.exe.get().strip(), self.directory.get().strip(), self.model.get().strip()
+
+    def apply(self, data):
+        enabled, exe, directory, model = self.snapshot()
+        if enabled:
+            self.command()
+            self.config_dir()
+        if self.initial != self.snapshot():
+            data.setdefault(self.key, {}).update(enabled=enabled, exe=exe, configDir=directory, defaultModel=model)
+
+    def check(self, action="status"):
+        if self.app.busy:
+            return
+        command, directory = self.command(), self.config_dir()
+        if action == "logout" and not messagebox.askyesno(
+            "退出内置 CLI 账号",
+            "将先停止当前配置的空闲服务，再通过 WorkBuddy 内置 CLI 退出账号。\n"
+            "这可能同时退出共享登录状态的 CodeBuddy。正在执行委派时会取消退出。\n\n确定继续？",
+            parent=self, default="no"
+        ):
+            return
+        method = "external" if self.site.current() == 1 else "internal"
+        self.cancel.clear()
+        self.state_label.configure(text="正在查询内置 CLI…")
+        if action == "login":
+            self.cancel_btn.pack(side="left", padx=6)
+
+        def finish():
+            self.cancel_btn.pack_forget()
+            self.state_label.configure(text="内置 CLI 状态未确认")
+
+        def done(state):
+            finish()
+            if state is None or self.cancel.is_set():
+                self.app.status.set("已取消等待。")
+                return
+            if command != self.command() or directory != self.config_dir():
+                self.app.status.set("路径已变更，请刷新。")
+                return
+            status = "已登录" if state["authenticated"] else "未登录"
+            self.state_label.configure(text="内置 CLI 报告" + status)
+            if action == "logout":
+                self.models.configure(values=())
+                self.app.status.set("内置 CLI 已确认未登录，可重新登录。")
+            elif state["authenticated"]:
+                self.app.status.set("若委派提示认证失败，请退出内置 CLI 账号后重新登录。")
+            else:
+                self.app.status.set("请点击内置 CLI 登录。")
+
+        progress = "正在退出内置 CLI 账号并复核状态…" if action == "logout" else "正在查询内置 CLI 账号…"
+        self.app.run(progress,
+                     lambda: account_request(command, action, method, self.cancel, directory=directory), done, on_error=finish)
+
+
+ADAPTERS = (CodeBuddyPage, WorkBuddyPage)
 
 
 class Settings(tk.Tk):
@@ -482,6 +692,7 @@ class Settings(tk.Tk):
         self.busy = False
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=22)
+        self.node_path = tk.StringVar(self)
         self.pages = [cls(self) for cls in ADAPTERS]
         for page in self.pages:
             self.tabs.add(page, text=page.title)
@@ -494,7 +705,6 @@ class Settings(tk.Tk):
         ttk.Button(general, text="停止空闲服务", command=self.stop).pack(anchor="w", pady=12)
         ttk.Separator(general).pack(fill="x", pady=12)
         label(general, "Codex 接入").pack(anchor="w")
-        self.node_path = tk.StringVar(self)
         row = ttk.Frame(general)
         row.pack(fill="x", pady=8)
         label(row, "Node.js  ").pack(side="left")

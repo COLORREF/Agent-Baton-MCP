@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import {createInterface} from 'node:readline'
-import {cfg,entry,nonce} from './config.mjs'
+import {cfg as defaultConfig,entry,nonce} from './config.mjs'
 
 const host='127.0.0.1'
 export const login='未登录 CodeBuddy。请打开 AgentBaton.pyw 或 login.cmd，点击登录，在浏览器完成官方授权后重试。https://www.codebuddy.cn/docs/cli/quickstart'
@@ -16,8 +16,17 @@ async function freePort(){
   return port
 }
 
+export function isAuthError(text){
+  return /authentication (?:required|failed)|not (?:logged in|signed in|authenticated)|invalid (?:access )?token|token expired|please (?:log in|sign in)|\/login\b|unauthorized|未登录|请.{0,4}登录|登录已失效/i.test(text||'')
+}
+
 export class CodeBuddy {
-  constructor(cwd){
+  constructor(cwd,cfg=defaultConfig){
+    this.options=cfg
+    this.entry=entry
+    this.env={CODEBUDDY_FORCE_LITE_WB_BUNDLE:'0'}
+    this.login=login
+    this.authError=login
     this.cwd=cwd
     this.fixed=Boolean(cfg.password||cfg.passwordEnv||cfg.passwordFile)
     const password=cfg.password?cfg.password:cfg.passwordEnv?process.env[cfg.passwordEnv]:
@@ -26,14 +35,16 @@ export class CodeBuddy {
       throw Error('请检查网页密码设置，密码应为 16–256 位字母、数字或 ._~+/=-')
     this.password=password
   }
-  async start(){
+  async start({persist=true}={}){
     this.port=await freePort()
     this.url='http://'+host+':'+this.port
-    const visible=cfg.showConsole===true&&process.platform==='win32'
+    const visible=this.options.showConsole===true&&process.platform==='win32'
     const args=visible?['--import',new URL('./console.mjs',import.meta.url).href]:[]
-    this.child=spawn(process.execPath,[...args,entry,'--serve','--host',host,'--port',String(this.port),'--auth','password','--permission-mode','default'],{
+    args.push(this.entry,'--serve','--host',host,'--port',String(this.port),'--auth','password','--permission-mode','default')
+    if(!persist)args.push('--no-session-persistence')
+    this.child=spawn(process.execPath,args,{
       cwd:this.cwd,windowsHide:!visible,detached:visible,stdio:visible?['ignore','ignore','ignore','ipc']:'ignore',
-      env:{...process.env,SERVER__HOST:host,CODEBUDDY_GATEWAY_PASSWORD:this.password,DISABLE_AUTOUPDATER:'1'}
+      env:{...process.env,...this.env,SERVER__HOST:host,CODEBUDDY_GATEWAY_PASSWORD:this.password,DISABLE_AUTOUPDATER:'1'}
     })
     this.child.on('error',()=>{this.dead=true})
     this.child.on('exit',()=>{this.dead=true})
@@ -45,12 +56,12 @@ export class CodeBuddy {
         if(r.ok){
           const {data}=await r.json()
           if(data?.authenticated===true){this.log('Ready: '+this.url);return this}
-          if(data?.authenticated===false)throw Error(login)
+          if(data?.authenticated===false)throw Error(this.login)
         }
-      }catch(e){if(e.message===login)throw e}
+      }catch(e){if(e.message===this.login)throw e}
       await delay(400)
     }
-    throw Error('CodeBuddy 服务启动或账号状态检查失败，请核对完整版路径和版本。')
+    throw Error('CLI 服务启动或账号状态检查失败，请核对路径和版本。')
   }
   log(text){
     if(this.child?.connected)this.child.send({baton:text},()=>{})
@@ -67,15 +78,16 @@ export class CodeBuddy {
     p.unref()
   }
   async connect(){
+    const authError=this.authError
     const r=await fetch(this.url+'/api/v1/acp/connect',{method:'POST',headers:this.headers(),redirect:'error',signal:AbortSignal.timeout(15000)})
-    if(!r.ok)throw Error('ACP connect HTTP '+r.status)
+    if(!r.ok)throw Error(r.status===401?authError:'ACP connect HTTP '+r.status)
     const grant=await r.json()
     if(!grant.connectionId)throw Error('Missing ACP grant')
     const headers={...this.headers(),'acp-connection-id':grant.connectionId}
     if(grant.sessionToken)headers['acp-session-token']=grant.sessionToken
     const post=body=>new Promise((resolve,reject)=>{
       const req=http.request(this.url+'/api/v1/acp',{method:'POST',headers},res=>{
-        if(res.statusCode>=300){res.resume();reject(Error('ACP HTTP '+res.statusCode))}
+        if(res.statusCode>=300){res.resume();reject(Error(res.statusCode===401?authError:'ACP HTTP '+res.statusCode))}
         else resolve(res)
       })
       req.on('error',reject)
@@ -87,13 +99,17 @@ export class CodeBuddy {
     async function rpc(method,params,event=()=>{}){
       const id=++seq
       const res=await post({id,method,params})
-      for await(const line of createInterface({input:res,crlfDelay:Infinity})){
+      const lines=createInterface({input:res,crlfDelay:Infinity})
+      // The server can close the HTTP stream after the final JSON-RPC frame.
+      lines.on('error',()=>lines.close())
+      for await(const line of lines){
         if(!line.startsWith('data:')&&!line.startsWith('{'))continue
         const m=JSON.parse(line.replace(/^data:\s*/,''))
         if(m.method){await event(m,control);continue}
         if(m.id!==id)continue
         res.resume()
-        if(m.error)throw Error(/login|authentication required|登录/i.test(m.error.message)?login:method+' failed ('+m.error.code+')')
+        if(m.error)throw Error(m.error.code===-32000||m.error.code===401||isAuthError(m.error.message)||isAuthError(m.error.data?.message)
+          ?authError:method+' failed ('+m.error.code+')')
         return m.result
       }
       throw Error('ACP stream ended without a result')

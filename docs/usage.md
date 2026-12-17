@@ -12,6 +12,32 @@
 
 扩展新的 CLI 时，在 AgentBaton.pyw 中新增一个具有 key、title、load 和 apply 的 ttk.Frame 页面类，注册进 ADAPTERS。各页面独立实现登录与模型查询。同步添加对应 MCP 运行适配器和 package.example.json 中的分发默认值。
 
+## WorkBuddy 委派与登录
+
+在“WorkBuddy”页选择可信的 WorkBuddy.exe，工具按版本号从高到低查找带精简版 CLI 的安装目录。也可以直接选择某个版本的 WorkBuddy-app.exe。自定义路径保存在本机 `baton.workbuddy.exe`。在“常规与接入”选择 Node.js，无需安装独立 CodeBuddy。
+
+点击“刷新状态”临时启动内置 CLI 查询账号，查询结束即关闭服务。需要登录时选择站点并点击“内置 CLI 登录”，若接口报告已登录则不会重复授权。CLI 可能与 CodeBuddy 共用登录状态。桌面端请手动打开 WorkBuddy 登录并确认账号。
+
+如需重新授权，点击“退出内置 CLI 账号”。确认后会先停止当前配置的空闲宿主，有活动委派时拒绝退出。工具通过内置 CLI 账号接口退出并复核状态，可能影响共用登录状态的 CodeBuddy。看到“未登录”后再点击“内置 CLI 登录”。
+
+在 WorkBuddy 5.13.1 上，用户通过内置 CLI 重新授权后，默认模型与指定模型均已成功回复。接口报告已登录不能保证模型请求成功，也不能确认桌面端已登录或会话同步。详见[登录与会话实测](workbuddy-cli.md)。
+
+勾选“启用 WorkBuddy 内置 CLI”，保存后重启 MCP。默认使用用户目录下已有的 `.workbuddy`。可选择 `.codebuddy` 或其他可信的现有绝对目录，保存在 `baton.workbuddy.configDir`。仅对子进程设置配置目录。变更目录后重新检测登录状态、查询模型并核对默认模型。模型 ID 留空时由原生 CLI 决定。桌面应用登录不能替代内置 CLI 授权。
+
+例如，在 Codex 中调用 `baton_send`，传入以下参数，将 cwd 换成可信项目的绝对路径。
+
+```json
+{
+  "harness": "workbuddy",
+  "cwd": "D:/projects/demo",
+  "message": "只读分析项目结构，不修改文件。"
+}
+```
+
+拿到 run_id 后调用 `baton_wait`。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。没有指定 harness 的新任务优先使用已启用的 CodeBuddy，仅启用 WorkBuddy 时自动使用它。已有委派续聊省略 harness 时按该目录下最近一次对应会话选择。认证失败不会切换到另一账号或自动重发。
+
+如果启动时报告未登录，先在配置页登录。若已登录但实际调用返回认证错误，工具会提示重新授权，运行中的错误由 `baton_wait` 返回 `interrupted` 和 error。先处理其他活动任务，再退出内置 CLI 并重新登录。确认历史后再决定是否重发。
+
 ## 本机使用
 
 1. 在需要委派的项目中打开 PowerShell，执行下列命令。此命令仅对当前新开的 Codex CLI 进程生效，不修改全局注册表、PATH 或 Codex 用户配置。
@@ -24,16 +50,16 @@
 
    > 通过 agent_baton 的 baton_send 让 CodeBuddy 在当前项目绝对目录中只读分析目录结构，禁止修改和执行命令。用 baton_wait 阻塞等待，有审批时通知我，完成后总结。
 
-3. 新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页，不同步至 WorkBuddy 桌面端。
+3. 仅 CodeBuddy 完整版的新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页，不同步至 WorkBuddy 桌面端。
 4. Codex 桌面或其他 stdio 客户端可运行 `.\configure.ps1` 查看本机 TOML，按需放入受信任项目的 .codex/config.toml 或在客户端设置中添加。command 指向绝对路径 node.exe，args 仅含绝对路径 src/server.mjs。已有 Codex 会话不会自动加载此 MCP。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
 
 ## 运行时与登录
 
-Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选用 runtime/node.exe 和 runtime/codebuddy/bin/codebuddy。第一次发送会在项目目录启动 --serve，向官方服务读取 authenticated 布尔值。已有登录不进行额外登录操作。未登录时返回 [官方快速入门](https://www.codebuddy.cn/docs/cli/quickstart)，用户打开 AgentBaton.pyw（或运行 login.cmd）点击登录，在浏览器授权后重试。不会读取其他应用的凭证文件。Web UI 的临时服务密码与腾讯账号登录是两回事。
+Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选用 runtime/node.exe 和 runtime/codebuddy/bin/codebuddy。第一次发送会在项目目录启动 --serve，向官方服务读取 authenticated 布尔值。已有登录不进行额外登录操作。CodeBuddy 未登录时返回 [官方快速入门](https://www.codebuddy.cn/docs/cli/quickstart)，用户打开 AgentBaton.pyw（或运行 login.cmd）点击登录，在浏览器授权后重试。不会读取其他应用的凭证文件。Web UI 的临时服务密码与腾讯账号登录是两回事。
 
-- 仅在本机回环地址提供官方服务，每个目录一个独立随机端口。自动打开使用官方带临时密码的 URL。密码不写入 MCP 回复或 Baton 状态文件，但可能出现在本机进程参数或浏览器历史中。不要分享地址。设置 openWeb 为 false 可禁用自动打开，baton_open 仍可手动触发。返回的 web_url 不包含密码。
+- 仅在本机回环地址提供官方服务，每个适配器和项目目录组合一个独立随机端口。CodeBuddy 自动打开使用官方带临时密码的 URL。密码不写入 MCP 回复或 Baton 状态文件，但可能出现在本机进程参数或浏览器历史中。不要分享地址。设置 openWeb 为 false 可禁用自动打开，baton_open 仍可手动触发。返回的 web_url 不包含密码。
 - 用户在本机终端运行 `.\approve.cmd <run_id>` 检查工具和参数，键入 YES 只批准这一次，其他输入拒绝。不要将该命令的审批动作交给模型。MCP 不暴露批准工具。官方 Web UI 中是否能直接接管另一个 ACP 连接的审批尚未确认。审批请求仅通过本地交互式控制台处理，其他未支持的反向 RPC 将返回错误。
-- 项目目录直接交给 CodeBuddy，按原生 default 权限执行，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与 CodeBuddy 正常的本地记录机制。
+- 项目目录直接交给所选 CLI，按原生 default 权限执行，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与所选 CLI 正常的本地记录机制。
 - MCP 退出不会主动取消任务。stop.cmd 主动关闭本配置的空闲宿主和服务。运行时崩溃、操作系统强制清理子进程或重启可能中断任务。下次启动宿主将未完成运行标为 interrupted，不重发。
 
 ## 空闲退出时间
@@ -52,11 +78,11 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 
 | MCP 工具 | 参数 | 结果 |
 |---|---|---|
-| baton_models | cwd、可选 session_id | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
-| baton_send | cwd 绝对目录、message、可选 session_id 和 model | 发出请求并返回 run_id、session_id、model 和本机地址。相同会话正在执行时拒绝第二次发送 |
+| baton_models | cwd、可选 harness 和 session_id | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
+| baton_send | cwd 绝对目录、message、可选 harness、session_id 和 model | 发出请求并返回 run_id、session_id、model、harness 和本机地址（仅 CodeBuddy）。相同会话正在执行时拒绝第二次发送 |
 | baton_wait | run_ids 数组、可选 timeout_ms | 任一运行结束或需要人工处理即返回。默认 240000 毫秒，上限一小时 |
-| baton_history | 可选 cwd | 最近 20 次委派的标识和状态，不含正文 |
-| baton_open | run_id | 打开对应项目官方 Web UI |
+| baton_history | 可选 cwd 和 harness | 最近 20 次委派的标识和状态，不含正文 |
+| baton_open | run_id | 仅 CodeBuddy 可打开对应项目官方 Web UI |
 | baton_cancel | run_id | 请求宿主停止。需等待最终取消回执 |
 
 委派后直接 wait。wait_timeout 仅表示此次等待到期，保持原 run_ids 再等。单次窗口应小于客户端的工具超时。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消 wait 只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。
@@ -65,7 +91,7 @@ turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_
 
 ## 分发
 
-运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备 Node 22.15+ 和 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。可在 MCP 目录运行以下命令保存两个外部路径并输出 Codex 接入配置。
+运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备 Node 22.15+，可使用 WorkBuddy 自带 CLI 或 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。完整版 CodeBuddy 可在 MCP 目录运行以下命令保存两个外部路径并输出 Codex 接入配置。
 
 ```powershell
 .\configure.ps1 -NodePath 'D:\Program Files\Node.js\node.exe' -CodeBuddyEntry 'D:\apps\codebuddy\bin\codebuddy'
@@ -75,4 +101,4 @@ turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_
 
 宿主通过带双向 HMAC 握手的命名管道连接。当前用户目录 .agent-baton 下保存 IPC 密钥和本地 runs.json，包含目录、会话 ID 及回复摘要，按敏感文件保管。baton 配置、文件路径或 Node 路径改变会切换宿主和历史命名空间。改配置前先运行 stop.cmd。分发时仅发送源码包，不复制本机状态。
 
-参考 [CodeBuddy ACP 文档](https://www.codebuddy.cn/docs/cli/acp) 和 [Web UI 文档](https://www.codebuddy.cn/docs/cli/web-ui)。当前实现依赖 2.188.1 的 HTTP ACP 接口，升级后请复测。
+参考 [CodeBuddy ACP 文档](https://www.codebuddy.cn/docs/cli/acp) 和 [Web UI 文档](https://www.codebuddy.cn/docs/cli/web-ui)。当前验证版本为 CodeBuddy 2.188.1 和 WorkBuddy 5.13.1（内置 CLI 2.185.0），升级后请复测。

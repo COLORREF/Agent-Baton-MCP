@@ -9,6 +9,12 @@ const file=path.resolve(process.env.BATON_CONFIG||path.join(root,'package.json')
 const raw=fs.existsSync(file)?fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''):'{}'
 const parsed=JSON.parse(raw)
 const settings=parsed.baton??parsed
+export const workbuddy=settings.workbuddy||{}
+export function selectHarness(name){
+  name??=cfg.enabled?'codebuddy':workbuddy.enabled?'workbuddy':'codebuddy'
+  if(!['codebuddy','workbuddy'].includes(name))throw Error('Unknown harness')
+  return name
+}
 export const cfg=settings.codebuddy||{}
 if(cfg.passwordFile)cfg.passwordFile=path.resolve(path.dirname(file),cfg.passwordFile)
 export const entry=path.resolve(path.dirname(file),cfg.entry||'runtime/codebuddy/bin/codebuddy')

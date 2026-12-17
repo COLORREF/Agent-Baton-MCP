@@ -1,0 +1,77 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+// A disposable mock installation. Never touches the user's CLI or credentials.
+test('WorkBuddy routing, configuration and authentication failures',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'baton-mock-'))
+  const cli=path.join(root,'versions/5.13.1/resources/app.asar.unpacked/cli')
+  const cwd=path.join(root,'workspace')
+  const exe=path.join(root,'WorkBuddy.exe')
+  const configDir=path.join(root,'test account')
+  for(const dir of [cwd,configDir,path.join(cli,'bin'),path.join(cli,'dist')])fs.mkdirSync(dir,{recursive:true})
+  fs.writeFileSync(exe,'')
+  fs.writeFileSync(path.join(cli,'dist/codebuddy-lite-wb.mjs'),'')
+  fs.writeFileSync(path.join(cli,'bin/codebuddy'),String.raw`
+const http=require('node:http')
+const fs=require('node:fs')
+const path=require('node:path')
+const env=process.env
+const lite=env.CODEBUDDY_FORCE_LITE_WB_BUNDLE==='1'
+const config=fs.realpathSync.native(path.join(process.cwd(),'../test account'))
+const valid=!lite||(env.CODEBUDDY_CONFIG_DIR===env.WORKBUDDY_CONFIG_DIR&&fs.realpathSync.native(env.CODEBUDDY_CONFIG_DIR)===config)
+http.createServer(async(req,res)=>{
+  const send=data=>res.end(JSON.stringify(data)+'\n')
+  if(req.url.endsWith('/status'))return send({data:{authenticated:valid&&!fs.existsSync('signed-out')}})
+  if(req.url.endsWith('/connect'))return send({connectionId:'local'})
+  let body=''
+  for await(const chunk of req)body+=chunk
+  const {method,id,params}=JSON.parse(body)
+  if(method==='session/prompt'){
+    const text=params.prompt[0].text
+    if(text==='rpc')return send({id,error:{code:-32000,message:'Authentication required'}})
+    const reply=text==='stale'?'Authentication required. Please use /login command':text
+    res.write(JSON.stringify({method:'session/update',params:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:reply}}}})+'\n')
+    return send({id,result:{stopReason:'end_turn'}})
+  }
+  send({id,result:{sessionId:params.sessionId||'mock',models:{currentModelId:lite?'lite':'full',availableModels:[{modelId:'other'}]}}})
+}).listen(Number(process.argv[process.argv.indexOf('--port')+1]),'127.0.0.1')
+`)
+  process.env.BATON_CONFIG=path.join(root,'config.json')
+  process.env.USERPROFILE=process.env.HOME=root
+  fs.writeFileSync(process.env.BATON_CONFIG,JSON.stringify({
+    codebuddy:{enabled:true,entry:path.join(cli,'bin/codebuddy'),openWeb:false},
+    workbuddy:{enabled:true,exe,configDir,defaultModel:'other'}
+  }))
+  const {call}=await import('../src/client.mjs')
+  t.after(async()=>{
+    await call('shutdown',{},undefined,false)
+    await new Promise(resolve=>setTimeout(resolve,400))
+    fs.rmSync(root,{recursive:true,force:true,maxRetries:4})
+  })
+  const args={cwd,harness:'workbuddy'}
+  fs.writeFileSync(path.join(cwd,'signed-out'),'')
+  await assert.rejects(call('send',{...args,message:'test'}),/内置 CLI 未登录/)
+  fs.unlinkSync(path.join(cwd,'signed-out'))
+  assert.equal((await call('models',{cwd})).current,'full')
+  assert.equal((await call('models',args)).current,'lite')
+  await assert.rejects(call('models',{cwd,harness:'unknown'}),/Unknown harness/)
+  for(const message of ['rpc','stale','hello']){
+    const r=await call('send',{...args,message})
+    assert.equal(r.model,'other')
+    const result=await call('wait',{run_ids:[r.run_id],timeout_ms:5000})
+    assert.equal(result.harness,'workbuddy')
+    if(message!=='hello'){
+      assert.equal(result.state,'interrupted')
+      assert.match(result.error,/退出内置 CLI 账号.*内置 CLI 登录/)
+    }else{
+      assert.equal(result.state,'turn_ended')
+      assert.equal(result.summary,message)
+      await assert.rejects(call('open',{run_id:r.run_id}),/暂不支持/)
+    }
+  }
+  assert.equal((await call('history',args)).length,3)
+  assert.equal((await call('models',{cwd,session_id:'mock'})).current,'lite')
+})

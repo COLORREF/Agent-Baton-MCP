@@ -7,6 +7,12 @@
   "scripts": { "start": "node src/server.mjs" },
   "baton": {
     "idleMinutes": 90,
+    "workbuddy": {
+      "enabled": false,
+      "exe": "",
+      "configDir": "",
+      "defaultModel": ""
+    },
     "codebuddy": {
       "enabled": false,
       "entry": "runtime/codebuddy/bin/codebuddy",
