@@ -1,0 +1,21 @@
+{
+  "name": "agent-baton-mcp",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": { "node": ">=22.15" },
+  "scripts": { "start": "node src/server.mjs" },
+  "baton": {
+    "idleMinutes": 90,
+    "codebuddy": {
+      "enabled": false,
+      "entry": "runtime/codebuddy/bin/codebuddy",
+      "openWeb": true,
+      "showConsole": false,
+      "defaultModel": "",
+      "password": "",
+      "passwordEnv": "",
+      "passwordFile": ""
+    }
+  }
+}

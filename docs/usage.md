@@ -1,0 +1,73 @@
+# Agent Baton MCP 使用指南
+
+## 图形配置
+
+在 Windows 双击同目录的 **AgentBaton.pyw**，或执行 `python AgentBaton.pyw`。需要带 Tkinter 的 Python 3.10+，无需 pip 安装。首次打开会从 package.example.json 创建缺失的 package.json。窗口固定编辑同目录 package.json，保留其他字段。自定义 BATON_CONFIG 路径不受此窗口管理。
+
+1. 在“常规与接入”里可停止旧配置的空闲服务、查看 Node 路径、复制 Codex TOML。不会写入全局配置。
+2. 在“CodeBuddy Code”勾选启用，选择完整包的 bin/codebuddy。已启用时打开窗口自动检测账号，显示登录状态和昵称。选择中国站或国际站后点击“登录”，通过默认浏览器授权，无需打开终端或信任目录。已有登录不会重复授权。账号操作通过临时本机服务完成，不提交对话。授权成功后自动获取模型，模型查询使用 ACP 的 --no-session-persistence 参数。取消等待不会撤销已完成的授权。
+3. 可选填默认模型、切换控制台和网页开关、选择网页密码来源。“固定密码（JSON）”将网页密码明文写入 package.json 的 baton.codebuddy.password，界面默认遮挡，可点击显示。使用独立随机密码，请勿提交或分享带密码的文件。pack.ps1 将分发包中的该字段置空。选择“密码文件”时只保存路径，新建文件会立即在个人目录 .agent-baton 写入明文，取消编辑不会删除该文件。使用环境变量时仅填变量名。
+4. 保存后重启 MCP。检测到外部编辑会拒绝覆盖。窗口无需调用任何批处理或 PowerShell 辅助脚本，停止服务使用项目内置 IPC 客户端。
+5. “退出账号”需确认，先停止当前配置的空闲服务，再通过临时本机 CodeBuddy 服务执行官方退出操作并复核状态。有进行中的任务时拒绝退出。“切换账号”在退出后发起浏览器授权，请在官方页面选择其他账号。此操作影响共享同一份 CLI 登录状态的窗口，不保存多个账号的凭据。若版本不支持账号接口，可在官方终端使用 /logout。
+
+扩展新的 CLI 时，在 AgentBaton.pyw 中新增一个具有 key、title、load 和 apply 的 ttk.Frame 页面类，注册进 ADAPTERS。各页面独立实现登录与模型查询。同步添加对应 MCP 运行适配器和 package.example.json 中的分发默认值。
+
+## 本机使用
+
+1. 在需要委派的项目中打开 PowerShell，执行下列命令。此命令仅对当前新开的 Codex CLI 进程生效，不修改全局注册表、PATH 或 Codex 用户配置。
+
+   ```powershell
+   & 'C:\path\to\Agent Baton MCP\codex-baton.cmd'
+   ```
+
+2. 将路径换成本机解包目录。可用以下请求验证。
+
+   > 通过 agent_baton 的 baton_send 让 CodeBuddy 在当前项目绝对目录中只读分析目录结构，禁止修改和执行命令。用 baton_wait 阻塞等待，有审批时通知我，完成后总结。
+
+3. 新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页，不同步至 WorkBuddy 桌面端。
+4. Codex 桌面或其他 stdio 客户端可运行 `.\configure.ps1` 查看本机 TOML，按需放入受信任项目的 .codex/config.toml 或在客户端设置中添加。command 指向绝对路径 node.exe，args 仅含绝对路径 src/server.mjs。已有 Codex 会话不会自动加载此 MCP。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
+
+## 运行时与登录
+
+本机布局为 runtime/node.exe、runtime/codebuddy/bin/codebuddy 和 package.json。内置版是独立完整 CLI 的本地副本，没有使用 WorkBuddy Lite。第一次发送会在项目目录启动 --serve，向官方服务读取 authenticated 布尔值。已有登录不进行额外登录操作。未登录时返回 [官方快速入门](https://www.codebuddy.cn/docs/cli/quickstart)，用户打开 AgentBaton.pyw（或运行 login.cmd）点击登录，在浏览器授权后重试。不会读取其他应用的凭证文件。Web UI 的临时服务密码与腾讯账号登录是两回事。
+
+- 仅在本机回环地址提供官方服务，每个目录一个独立随机端口。自动打开使用官方带临时密码的 URL。密码不写入 MCP 回复或 Baton 状态文件，但可能出现在本机进程参数或浏览器历史中。不要分享地址。设置 openWeb 为 false 可禁用自动打开，baton_open 仍可手动触发。返回的 web_url 不包含密码。
+- 用户在本机终端运行 `.\approve.cmd <run_id>` 检查工具和参数，键入 YES 只批准这一次，其他输入拒绝。不要将该命令的审批动作交给模型。MCP 不暴露批准工具。官方 Web UI 中是否能直接接管另一个 ACP 连接的审批尚未确认。审批请求仅通过本地交互式控制台处理，其他未支持的反向 RPC 将返回错误。
+- 项目目录直接交给 CodeBuddy，按原生 default 权限执行，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与 CodeBuddy 正常的本地记录机制。
+- MCP 退出不会主动取消任务。后台进程按最后一次调用计时，空闲且没有活动任务时默认 90 分钟退出。stop.cmd 主动关闭本配置的空闲宿主和服务。运行时崩溃、操作系统强制清理子进程或重启可能中断任务。下次启动宿主将未完成运行标为 interrupted，不重发。
+
+## 工具契约
+
+只需编辑 package.json 的 baton 部分。baton.idleMinutes 控制空闲时间，baton.codebuddy 包含以下设置。修改前停止旧宿主，重启 MCP 后生效。
+
+- 密码优先级为 password、passwordEnv、passwordFile，均为空时随机生成。密码支持 16–256 位字母、数字或 ._~+/=-，建议使用密码管理器生成的 32 位随机串。文件相对路径从配置文件所在目录解析。固定密码不会放进打开链接，需在网页中输入，可由浏览器管理。不同项目端口仍会变化。请勿把密码发给 AI 或提交至仓库。
+- showConsole 为 true 时在 Windows 为每个 CodeBuddy 服务打开独立状态控制台，显示目录、地址、运行标识、模型和状态。关闭窗口只隐藏状态，停止服务使用 stop.cmd。不会打印密码、原始日志或对话。
+- defaultModel 为新会话默认模型 ID。留空沿用原生配置。续聊保持原会话模型。baton_send 的 model 参数优先，切换后可能保留在该会话。模型不可用时拒绝发送。
+
+| MCP 工具 | 参数 | 结果 |
+|---|---|---|
+| baton_models | cwd、可选 session_id | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
+| baton_send | cwd 绝对目录、message、可选 session_id 和 model | 发出请求并返回 run_id、session_id、model 和本机地址。相同会话正在执行时拒绝第二次发送 |
+| baton_wait | run_ids 数组、可选 timeout_ms | 任一运行结束或需要人工处理即返回。默认 240000 毫秒，上限一小时 |
+| baton_history | 可选 cwd | 最近 20 次委派的标识和状态，不含正文 |
+| baton_open | run_id | 打开对应项目官方 Web UI |
+| baton_cancel | run_id | 请求宿主停止。需等待最终取消回执 |
+
+委派后直接 wait。wait_timeout 仅表示此次等待到期，保持原 run_ids 再等。单次窗口应小于客户端的工具超时。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消 wait 只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。
+
+turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_tools 和 reported_diffs 仅汇总协议报告的失败工具及 diff，不代表完整磁盘差异或测试验收。未覆盖的结束原因返回 incomplete。Codex 仍需独立审核修改与测试结果。首版不支持运行中插入消息、自动重试、失败自动恢复或多用户隔离。
+
+## 分发
+
+运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备免安装 Node 22.15+ 和 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。放在上述目录，或使用自己的路径。
+
+```powershell
+$env:BATON_NODE = 'D:\apps\node\node.exe'
+.\configure.ps1 -NodePath $env:BATON_NODE -CodeBuddyEntry 'D:\apps\codebuddy\bin\codebuddy'
+```
+
+指定的入口必须是受信任的完整 JS 启动文件，不能传 npm 的 .cmd。configure.ps1 在明确指定入口时更新 package.json 中的 baton.codebuddy。BATON_NODE 适用于 .cmd 启动器。可选 BATON_CONFIG 指定配置文件绝对路径，entry 相对于该文件解析。未启用时不下载、不启动 CLI。
+
+宿主通过带双向 HMAC 握手的命名管道连接。当前用户目录 .agent-baton 下保存 IPC 密钥和本地 runs.json，包含目录、会话 ID 及回复摘要，按敏感文件保管。baton 配置、文件路径或 Node 路径改变会切换宿主和历史命名空间。改配置前先运行 stop.cmd。分发时仅发送源码包，不复制本机状态。
+
+参考 [CodeBuddy ACP 文档](https://www.codebuddy.cn/docs/cli/acp) 和 [Web UI 文档](https://www.codebuddy.cn/docs/cli/web-ui)。当前实现依赖 2.188.1 的 HTTP ACP 接口，升级后请复测。
