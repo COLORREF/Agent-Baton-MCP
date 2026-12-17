@@ -28,12 +28,14 @@ def resolve(value):
     return (ROOT / value).resolve()
 
 
-def node():
-    candidate = os.getenv("BATON_NODE") or str(ROOT / "runtime/node.exe")
-    if not Path(candidate).is_file() and not os.getenv("BATON_NODE"):
-        candidate = shutil.which("node") or candidate
-    if not Path(candidate).is_file():
-        raise ValueError("未找到 Node.js，请放入 runtime 目录或设置 BATON_NODE。")
+def node(selected=None):
+    if selected is None:
+        selected = json.loads(CONFIG.read_text("utf-8-sig")).get("baton", {}).get("nodePath", "")
+    candidate = os.getenv("BATON_NODE") or selected or ROOT / "runtime/node.exe"
+    if not selected and not os.getenv("BATON_NODE") and not Path(candidate).is_file():
+        candidate = shutil.which("node.exe") or candidate
+    if not Path(candidate).is_absolute() or Path(candidate).name.lower() != "node.exe" or not Path(candidate).is_file():
+        raise ValueError("请在常规与接入中选择 node.exe，或检查 BATON_NODE。")
     return str(Path(candidate).resolve())
 
 
@@ -354,7 +356,7 @@ class CodeBuddyPage(ttk.Frame):
         entry = resolve(self.entry.get().strip())
         if not entry.is_file() or entry.name.lower() != "codebuddy":
             raise ValueError("请选择官方完整版的 bin/codebuddy 文件。")
-        return [node(), str(entry)]
+        return [node(self.app.node_path.get().strip()), str(entry)]
 
     def apply(self, data):
         if self.enabled.get():
@@ -488,15 +490,17 @@ class Settings(tk.Tk):
         self.idle = tk.StringVar(self)
         label(general, "空闲退出时间（分钟）").pack(anchor="w")
         ttk.Spinbox(general, textvariable=self.idle, from_=1, to=525600, width=12).pack(anchor="w", pady=8)
-        label(general, "正在执行的任务不受空闲时间限制。修改前请先停止旧配置的空闲服务。", True).pack(anchor="w")
+        label(general, "从上次调用结束计时。执行中或待审批时不会退出。网页操作不重置计时。", True).pack(anchor="w")
         ttk.Button(general, text="停止空闲服务", command=self.stop).pack(anchor="w", pady=12)
         ttk.Separator(general).pack(fill="x", pady=12)
         label(general, "Codex 接入").pack(anchor="w")
-        try:
-            runtime = node()
-        except ValueError as exc:
-            runtime = str(exc)
-        label(general, "Node.js   " + runtime, True).pack(anchor="w", pady=(8, 4))
+        self.node_path = tk.StringVar(self)
+        row = ttk.Frame(general)
+        row.pack(fill="x", pady=8)
+        label(row, "Node.js  ").pack(side="left")
+        ttk.Entry(row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
+        label(general, "选择 node.exe，留空时依次查找本地 runtime 和 PATH。环境变量 BATON_NODE 优先。", True).pack(anchor="w")
         label(general, "复制本机 TOML 片段，不修改 Codex 的全局配置。", True).pack(anchor="w")
         ttk.Button(general, text="复制接入配置", command=self.copy_toml).pack(anchor="w", pady=12)
         bottom = tk.Frame(self, bg=PAPER)
@@ -517,10 +521,18 @@ class Settings(tk.Tk):
         self.deiconify()
         for page in self.pages:
             if hasattr(page, "account") and page.enabled.get() and resolve(page.entry.get()).is_file():
-                page.account()
+                try:
+                    page.account()
+                except ValueError as exc:
+                    self.status.set(str(exc))
 
     def report_callback_exception(self, exc, value, tb):
         messagebox.showerror("操作未完成", str(value), parent=self)
+
+    def browse_node(self):
+        path = filedialog.askopenfilename(parent=self, title="选择 Node.js", filetypes=[("Node.js", "node.exe")])
+        if path:
+            self.node_path.set(path)
 
     def read(self):
         if not CONFIG.exists():
@@ -529,6 +541,7 @@ class Settings(tk.Tk):
         raw = CONFIG.read_bytes()
         doc = json.loads(raw.decode("utf-8-sig"))
         settings = doc.get("baton", {})
+        self.node_path.set(settings.get("nodePath", ""))
         self.idle.set(settings.get("idleMinutes", 90))
         for page in self.pages:
             page.load(settings)
@@ -537,7 +550,7 @@ class Settings(tk.Tk):
         self.baseline = self.snapshot()
 
     def snapshot(self):
-        values = [self.idle.get()]
+        values = [self.idle.get(), self.node_path.get()]
         for page in self.pages:
             values.extend(v.get() for v in vars(page).values() if isinstance(v, tk.Variable))
             values.extend(v.get() for v in getattr(page, "refs", {}).values())
@@ -568,6 +581,14 @@ class Settings(tk.Tk):
         if not value.isdecimal() or not 1 <= int(value) <= 525600:
             raise ValueError("空闲退出时间应为 1 至 525600 分钟的整数。")
         data["idleMinutes"] = int(value)
+        selected = self.node_path.get().strip()
+        if selected:
+            path = Path(selected)
+            if not path.is_absolute() or not path.is_file() or path.name.lower() != "node.exe":
+                raise ValueError("请选择 node.exe 的完整路径。")
+            data["nodePath"] = str(path)
+        else:
+            data.pop("nodePath", None)
         for page in self.pages:
             page.apply(data)
         save_document(CONFIG, self.raw, doc)
@@ -575,7 +596,7 @@ class Settings(tk.Tk):
         self.status.set("配置已保存。请重新启动 MCP 使修改生效。")
 
     def copy_toml(self):
-        exe, server = node(), str(ROOT / "src/server.mjs")
+        exe, server = node(self.node_path.get().strip()), str(ROOT / "src/server.mjs")
         quote = lambda p: json.dumps(p, ensure_ascii=False)
         self.clipboard_clear()
         self.clipboard_append(f"[mcp_servers.agent_baton]\ncommand = {quote(exe)}\nargs = [{quote(server)}]\ntool_timeout_sec = 3600\n")

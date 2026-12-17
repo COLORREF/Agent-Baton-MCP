@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$files = 'src','AgentBaton.pyw','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
+$files = 'src','src/node.cmd','AgentBaton.pyw','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist')
 $target = Join-Path $dist.FullName 'agent-baton-source.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem

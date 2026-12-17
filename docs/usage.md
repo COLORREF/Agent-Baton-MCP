@@ -4,7 +4,7 @@
 
 在 Windows 双击同目录的 **AgentBaton.pyw**，或执行 `python AgentBaton.pyw`。需要带 Tkinter 的 Python 3.10+，无需 pip 安装。首次打开会从 package.example.json 创建缺失的 package.json。窗口固定编辑同目录 package.json，保留其他字段。自定义 BATON_CONFIG 路径不受此窗口管理。
 
-1. 在“常规与接入”里可停止旧配置的空闲服务、查看 Node 路径、复制 Codex TOML。不会写入全局配置。
+1. 在“常规与接入”里可停止旧配置的空闲服务、选择 node.exe、复制 Codex TOML。不会写入全局配置。
 2. 在“CodeBuddy Code”勾选启用，选择完整包的 bin/codebuddy。已启用时打开窗口自动检测账号，显示登录状态和昵称。选择中国站或国际站后点击“登录”，通过默认浏览器授权，无需打开终端或信任目录。已有登录不会重复授权。账号操作通过临时本机服务完成，不提交对话。授权成功后自动获取模型，模型查询使用 ACP 的 --no-session-persistence 参数。取消等待不会撤销已完成的授权。
 3. 可选填默认模型、切换控制台和网页开关、选择网页密码来源。“固定密码（JSON）”将网页密码明文写入 package.json 的 baton.codebuddy.password，界面默认遮挡，可点击显示。使用独立随机密码，请勿提交或分享带密码的文件。pack.ps1 将分发包中的该字段置空。选择“密码文件”时只保存路径，新建文件会立即在个人目录 .agent-baton 写入明文，取消编辑不会删除该文件。使用环境变量时仅填变量名。
 4. 保存后重启 MCP。检测到外部编辑会拒绝覆盖。窗口无需调用任何批处理或 PowerShell 辅助脚本，停止服务使用项目内置 IPC 客户端。
@@ -29,12 +29,18 @@
 
 ## 运行时与登录
 
-本机布局为 runtime/node.exe、runtime/codebuddy/bin/codebuddy 和 package.json。内置版是独立完整 CLI 的本地副本，没有使用 WorkBuddy Lite。第一次发送会在项目目录启动 --serve，向官方服务读取 authenticated 布尔值。已有登录不进行额外登录操作。未登录时返回 [官方快速入门](https://www.codebuddy.cn/docs/cli/quickstart)，用户打开 AgentBaton.pyw（或运行 login.cmd）点击登录，在浏览器授权后重试。不会读取其他应用的凭证文件。Web UI 的临时服务密码与腾讯账号登录是两回事。
+Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选用 runtime/node.exe 和 runtime/codebuddy/bin/codebuddy。第一次发送会在项目目录启动 --serve，向官方服务读取 authenticated 布尔值。已有登录不进行额外登录操作。未登录时返回 [官方快速入门](https://www.codebuddy.cn/docs/cli/quickstart)，用户打开 AgentBaton.pyw（或运行 login.cmd）点击登录，在浏览器授权后重试。不会读取其他应用的凭证文件。Web UI 的临时服务密码与腾讯账号登录是两回事。
 
 - 仅在本机回环地址提供官方服务，每个目录一个独立随机端口。自动打开使用官方带临时密码的 URL。密码不写入 MCP 回复或 Baton 状态文件，但可能出现在本机进程参数或浏览器历史中。不要分享地址。设置 openWeb 为 false 可禁用自动打开，baton_open 仍可手动触发。返回的 web_url 不包含密码。
 - 用户在本机终端运行 `.\approve.cmd <run_id>` 检查工具和参数，键入 YES 只批准这一次，其他输入拒绝。不要将该命令的审批动作交给模型。MCP 不暴露批准工具。官方 Web UI 中是否能直接接管另一个 ACP 连接的审批尚未确认。审批请求仅通过本地交互式控制台处理，其他未支持的反向 RPC 将返回错误。
 - 项目目录直接交给 CodeBuddy，按原生 default 权限执行，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与 CodeBuddy 正常的本地记录机制。
-- MCP 退出不会主动取消任务。后台进程按最后一次调用计时，空闲且没有活动任务时默认 90 分钟退出。stop.cmd 主动关闭本配置的空闲宿主和服务。运行时崩溃、操作系统强制清理子进程或重启可能中断任务。下次启动宿主将未完成运行标为 interrupted，不重发。
+- MCP 退出不会主动取消任务。stop.cmd 主动关闭本配置的空闲宿主和服务。运行时崩溃、操作系统强制清理子进程或重启可能中断任务。下次启动宿主将未完成运行标为 interrupted，不重发。
+
+## 空闲退出时间
+
+`baton.idleMinutes` 默认 90 分钟。宿主每 30 秒检查一次，若距最近一次宿主调用结束已超过设定时间，并且没有进行中的调用、委派或待审批任务，就关闭后台宿主和它启动的 CodeBuddy 服务。下一次 MCP 工具调用会自动启动宿主。
+
+例如，发送后没有再调用工具，任务运行了两小时，期间不会被空闲计时中止。任务结束后，宿主可能在下一次检查时退出。若一直通过 `baton_wait` 等待，计时从等待返回时重新开始。单独在网页中续聊不会重置计时，长时间只用网页时可调大此值。
 
 ## 工具契约
 
@@ -59,14 +65,13 @@ turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_
 
 ## 分发
 
-运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备免安装 Node 22.15+ 和 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。放在上述目录，或使用自己的路径。
+运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备 Node 22.15+ 和 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。可在 MCP 目录运行以下命令保存两个外部路径并输出 Codex 接入配置。
 
 ```powershell
-$env:BATON_NODE = 'D:\apps\node\node.exe'
-.\configure.ps1 -NodePath $env:BATON_NODE -CodeBuddyEntry 'D:\apps\codebuddy\bin\codebuddy'
+.\configure.ps1 -NodePath 'D:\Program Files\Node.js\node.exe' -CodeBuddyEntry 'D:\apps\codebuddy\bin\codebuddy'
 ```
 
-指定的入口必须是受信任的完整 JS 启动文件，不能传 npm 的 .cmd。configure.ps1 在明确指定入口时更新 package.json 中的 baton.codebuddy。BATON_NODE 适用于 .cmd 启动器。可选 BATON_CONFIG 指定配置文件绝对路径，entry 相对于该文件解析。未启用时不下载、不启动 CLI。
+指定的入口必须是受信任的完整 JS 启动文件，不能传 npm 的 .cmd。路径保存在 package.json 的 `baton.nodePath` 和 `baton.codebuddy.entry`。图形工具、configure.ps1 和 .cmd 启动器依次使用 BATON_NODE 环境变量、已保存的 Node 路径、开发目录 runtime/node.exe、PATH 中的 node.exe。更改 Node 路径后请重新复制已手动部署的 TOML。可选 BATON_CONFIG 指定配置文件绝对路径，entry 相对于该文件解析。未启用时不下载、不启动 CLI。
 
 宿主通过带双向 HMAC 握手的命名管道连接。当前用户目录 .agent-baton 下保存 IPC 密钥和本地 runs.json，包含目录、会话 ID 及回复摘要，按敏感文件保管。baton 配置、文件路径或 Node 路径改变会切换宿主和历史命名空间。改配置前先运行 stop.cmd。分发时仅发送源码包，不复制本机状态。
 
