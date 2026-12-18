@@ -35,7 +35,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 - `model_not_found` 尚未发送。说明请求的模型、检查过的助手及可用数量，询问是否查看模型列表或更换模型。不要擅自省略模型或改用另一助手。
 
 - `wait_timeout` 只代表本次等待到期。用同一 ID 执行 `& $baton wait --run-id $id`，不要轮询 history。
-- `needs_input` 时告知用户在安装目录亲自运行 `approve.cmd <run_id>`。不要代为审批。处理后继续 wait。
+- Windows 弹窗审批期间继续等待。返回 `needs_input` 时立即将 action 中的备用命令展示给用户，由本人处理。不要代为审批。处理后继续 wait。
 - `turn_ended` 时检查 summary、failed_tools、reported_diffs，并按任务独立核对文件、差异和测试结果。摘要可能截断。
 - `interrupted`、`incomplete`、`cancelled` 或命令报错时说明原因。认证问题交由用户在 AgentBaton.pyw 处理，不自动换助手或重发。
 - 发送回执丢失时先用 `& $baton history --cwd .` 核对，避免重复派发。不要输出本机配置、凭据或私密对话。

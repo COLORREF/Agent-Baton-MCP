@@ -14,6 +14,12 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
    - **WorkBuddy** 选择 `WorkBuddy.exe`，确认 CLI 配置目录并刷新状态。未登录时点“内置 CLI 登录”。若显示已登录但调用提示认证失败，请先退出内置 CLI 账号再重新登录。无需另装 CodeBuddy。
    - **CodeBuddy** 选择完整版 `bin/codebuddy` 并检查账号。路径保存在本机 `package.json`。
 
+## 等待、审批和网页登录
+
+- **默认等到本轮结束。** 在 Codex 中调用 `baton_send` 后，MCP 保持等待，收到结果后由主助手验收。超过单次等待时限时，主助手应立即用原 ID 调用 `baton_wait`，无需重发任务。显式传 `background: true` 可只拿回执，适合并行委派。
+- **在“委派设置”选择权限。** CodeBuddy 默认使用 `default`。在可信项目可选 `auto` 让 CodeBuddy 自动审查操作，或用 `acceptEdits` 自动允许编辑。仍需人工决定时，Windows 默认弹窗逐项确认，主助手继续等待。关闭弹窗或无法显示时才需要用备用命令。
+- **状态窗口里的 run_id 是任务编号。** 临时密码模式请用自动打开的页面或 `baton_open` 登录。聊天中的普通链接不含密码。改固定密码前先结束任务并停止空闲服务，保存后重启 MCP，访问新服务的地址。取消任务不会重启服务。
+
 ## 默认助手和模型选择
 
 在 `AgentBaton.pyw → 委派设置` 中选择默认 CLI 与顺序。自动模式沿用旧配置，优先选择已启用的 CodeBuddy，其次是 WorkBuddy。也可以固定其中一个为首选。修改前请停止空闲宿主，保存后重启 MCP。
@@ -80,7 +86,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 > 用 baton_send 指定 harness 为 workbuddy，让 WorkBuddy 只读分析当前项目的目录结构，用 baton_wait 等待结果。需要审批时通知我，最后核对并总结。
 
-后台宿主独立执行任务，等待超时后可继续等待。子 Agent 能直接修改真实项目文件，请只委派可信目录。需要审批时，请本人在安装目录运行 `approve.cmd <run_id>` 核对操作。每轮结束后仍需检查改动和测试结果。
+后台宿主独立执行任务，等待超时后可继续等待。子 Agent 能直接修改真实项目文件，请只委派可信目录。每轮结束后仍需检查改动和测试结果。
 
 更多用法见[使用指南](docs/usage.md)，包括六个 MCP 工具、模型与密码设置、桌面接入、取消和打包。架构参考 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 的独立宿主与 send/wait 机制。
 
@@ -98,6 +104,6 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
 本项目采用 [MIT 许可证](LICENSE)。

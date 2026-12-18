@@ -6,10 +6,12 @@ import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {CodeBuddy} from './codebuddy.mjs'
-import {pipe,dir,idle,sign,nonce,check,settings} from './config.mjs'
+import {root,currentHost,dir,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
 import {WorkBuddy} from './workbuddy.mjs'
+import {askOnce} from './dialog.mjs'
 
+const {pipe,sign}=currentHost
 const key=(harness,id)=>JSON.stringify([harness,id])
 const projects=new Map(),runs=new Map(),active=new Map(),busy=new Set()
 const events=new EventEmitter()
@@ -20,10 +22,46 @@ function save(){
   fs.renameSync(journal+'.tmp',journal)
 }
 function update(run,state,fields={}){
-  projects.get(key(run.harness,run.cwd))?.then(app=>app.log([state,run.run_id,run.model].join(' ')),()=>{})
+  if((state==='needs_input')!==(run.state==='needs_input')){
+    markPending(run.run_id,state==='needs_input')
+  }
+  if(state!=='needs_input'){
+    delete run.pending_count
+    delete run.action
+    delete run.approval_ui
+  }
+  projects.get(key(run.harness,run.cwd))?.then(app=>{
+    app.log([state,'run_id='+run.run_id,'model='+run.model].join(' '))
+    if(state==='needs_input'){
+      app.log('待审批 '+fields.pending_count+' 项')
+      for(const line of fields.action.split('\n'))app.log(line)
+    }
+  },()=>{})
   Object.assign(run,fields,{state,updated:new Date().toISOString()})
   save()
   events.emit('change')
+}
+function needsInput(run){
+  const task=active.get(run.run_id)
+  const p=task.pending[0]
+  const dialog=!task.manual&&p.options.some(o=>o.kind==='allow_once')
+  const script=path.join(root,'approve.cmd').replaceAll("'","''")
+  update(run,'needs_input',{pending_count:task.pending.length,approval_ui:dialog?'dialog':'console',
+    action:dialog?'请查看 Agent Baton 审批弹窗。':"请通知用户在 PowerShell 中亲自逐项审批，处理后继续 baton_wait。\n& '"+script+"' "+run.run_id})
+  if(!dialog||task.dialog||p.sending)return
+  const ctrl=task.dialog=new AbortController()
+  const {run_id,harness,model}=run
+  void askOnce({harness,model,run_id,...p.detail},ctrl.signal).catch(()=>null).then(async allow=>{
+    if(ctrl.signal.aborted)return
+    task.dialog=null
+    if(allow!==null){
+      try{return await dispatch('decide',{run_id,id:p.id,allow})}
+      catch{if(!active.has(run_id)||task.pending[0]!==p)return}
+    }
+    // A closed or unavailable dialog must never grant permission.
+    task.manual=true
+    needsInput(run)
+  })
 }
 async function project(cwd,harness){
   if(harness==='codebuddy')check()
@@ -53,7 +91,7 @@ function wait(ids,ms,signal){
     }
     const abort=()=>finish({state:'detached'})
     const inspect=()=>{
-      const run=list.find(r=>r.state!=='running')
+      const run=list.find(r=>r.state!=='running'&&r.approval_ui!=='dialog')
       if(run)finish(run)
     }
     const timer=setTimeout(()=>finish({state:'wait_timeout',run_ids:ids}),Math.min(3600000,Math.max(1,Number(ms)||240000)))
@@ -71,7 +109,7 @@ async function execute(run,conn,message,app,shouldOpen){
   }
   const failed=new Set(),files=new Set()
   const {sessionId}=conn
-  const task={conn}
+  const task={conn,pending:[],manual:process.platform!=='win32'||settings.approvalDialog===false}
   active.set(run.run_id,task)
   try{
     const result=await conn.rpc('session/prompt',{sessionId,prompt:[{type:'text',text:message}]},async (m,control)=>{
@@ -83,8 +121,8 @@ async function execute(run,conn,message,app,shouldOpen){
         }
         // Leave the permission decision to an interactive local operator.
         const t=m.params.toolCall
-        task.pending={id:m.id,options:m.params.options,detail:{cwd:run.cwd,session_id:sessionId,title:t?.title,input:t?.rawInput}}
-        update(run,'needs_input',{action:'请在 MCP 目录运行 approve.cmd '+run.run_id+' 查看并处理本次授权。'})
+        task.pending.push({id:m.id,options:m.params.options??[],detail:{cwd:run.cwd,session_id:sessionId,title:t?.title,input:t?.rawInput}})
+        needsInput(run)
         return
       }
       const u=m.params?.update
@@ -98,14 +136,15 @@ async function execute(run,conn,message,app,shouldOpen){
     app.checkResult?.(result,text)
     const reason=result?.stopReason
     update(run,reason==='cancelled'?'cancelled':reason==='end_turn'?'turn_ended':'incomplete',
-      {reason,summary:text,failed_tools:failed.size,reported_diffs:[...files].slice(0,60),action:undefined})
-  }catch(e){update(run,'interrupted',{error:e.message,action:undefined})}
-  finally{active.delete(run.run_id);busy.delete(key(run.harness,sessionId))}
+      {reason,summary:text,failed_tools:failed.size,reported_diffs:[...files].slice(0,60)})
+  }catch(e){update(run,'interrupted',{error:e.message})}
+  finally{task.dialog?.abort();active.delete(run.run_id);busy.delete(key(run.harness,sessionId))}
 }
 async function dispatch(name,a,signal){
   switch(name){
     case 'models':
     case 'send':{
+      checkSettings()
       if(name==='send'&&(typeof a.message!=='string'||!a.message.trim()))throw Error('Missing message')
       if(!path.isAbsolute(a.cwd))throw Error('Use an absolute project directory')
       const cwd=fs.realpathSync.native(a.cwd)
@@ -143,12 +182,14 @@ async function dispatch(name,a,signal){
         signal.throwIfAborted()
         if(issue){busy.delete(lock);return {...issue,harness,skipped}}
         const {effort,context_window}=capabilities(conn)
-        const run={harness,skipped,effort,context_window,preferences,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:harness==='codebuddy'?app.url:undefined}
+        checkSettings()
+        const run={harness,skipped,effort,context_window,preferences,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,
+          ...(harness==='codebuddy'?app.webInfo():{})}
         runs.set(run.run_id,run)
         update(run,'running')
         busy.add(key(harness,conn.sessionId))
         void execute(run,conn,a.message,app,cfg.openWeb!==false&&!a.session_id)
-        return run
+        return {...run,next:'仅确认已受理。立即调用 baton_wait 等待此 run_id，超时继续等待。遇到 needs_input 立即告知用户。'}
       }catch(e){busy.delete(lock);throw e}
     }
     case 'wait':return wait(a.run_ids,a.timeout_ms,signal)
@@ -158,11 +199,12 @@ async function dispatch(name,a,signal){
         .slice(-20).reverse().map(({summary,...x})=>x)
     }
     case 'open':{
+      checkSettings()
       const run=get(a.run_id)
       if(run.harness==='workbuddy')throw Error('WorkBuddy 暂不支持 baton_open，请使用 baton_wait 获取结果。')
       const app=await project(run.cwd,run.harness)
       app.open()
-      return {web_url:app.url,session_id:get(a.run_id).session_id}
+      return {...app.webInfo(),session_id:run.session_id}
     }
     case 'cancel':{
       const r=get(a.run_id),task=active.get(r.run_id)
@@ -172,10 +214,10 @@ async function dispatch(name,a,signal){
     }
     case 'inspect':
     case 'decide':{
-      const task=active.get(a.run_id),p=task?.pending
-      if(!p)throw Error('No pending request')
-      if(name==='inspect')return {id:p.id,detail:p.detail}
-      if(a.id!==p.id)throw Error('Request changed')
+      const task=active.get(a.run_id),p=task?.pending[0]
+      if(!p)throw Error('该任务当前没有待审批请求，请用 baton_wait 检查状态。')
+      if(name==='inspect')return {id:p.id,detail:p.detail,pending_count:task.pending.length}
+      if(a.id!==p.id)throw Error('审批请求已变化，请重新查看。')
       const opt=p.options.find(o=>o.kind===(a.allow?'allow_once':'reject_once'))
       if(a.allow&&!opt)throw Error('No allow_once option')
       if(p.sending)throw Error('Decision in progress')
@@ -183,11 +225,14 @@ async function dispatch(name,a,signal){
       const outcome=opt?{outcome:'selected',optionId:opt.optionId}:{outcome:'cancelled'}
       try{await task.conn.control({id:p.id,result:{outcome}})}
       catch(e){p.sending=false;throw e}
-      if(task.pending===p&&active.has(a.run_id)){
-        task.pending=null
-        update(get(a.run_id),'running',{action:undefined})
+      if(active.has(a.run_id)){
+        task.dialog?.abort()
+        task.dialog=null
+        task.pending.shift()
+        if(task.pending.length)needsInput(get(a.run_id))
+        else update(get(a.run_id),'running')
       }
-      return {accepted:true}
+      return {accepted:true,pending_count:get(a.run_id).pending_count||0}
     }
     case 'shutdown':
       if(active.size||busy.size)throw Error('Still running')
@@ -231,7 +276,8 @@ server.on('error',()=>process.exit(1))
 server.listen(pipe,()=>{
   if(fs.existsSync(journal)){
     for(const r of JSON.parse(fs.readFileSync(journal,'utf8'))){
-      if(['running','needs_input'].includes(r.state))Object.assign(r,{state:'interrupted',action:undefined})
+      if(r.state==='needs_input')markPending(r.run_id,false)
+      if(['running','needs_input'].includes(r.state))Object.assign(r,{state:'interrupted',action:undefined,pending_count:undefined,approval_ui:undefined})
       r.harness??='codebuddy'
       runs.set(r.run_id,r)
     }

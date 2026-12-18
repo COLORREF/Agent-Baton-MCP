@@ -13,7 +13,7 @@ const usage=`Agent Baton | run from the target project, no Codex registration re
 run/send accept --effort highest|high|max|... and --context-window highest|1M|200K|...
 run/send accept --session-id ID and either --stdin (UTF-8) or --message.
 run waits only with a run_id. For model_ambiguous ask the user, for model_not_found check models. Timeout applies only to wait.
-On wait_timeout, wait again. On needs_input, ask the user to run approve.cmd.
+On wait_timeout, wait again. On needs_input, show the user the action for local approval.
 For the delegation workflow read SKILL.md alongside baton.cmd.`
 
 const common=['harness','cwd']

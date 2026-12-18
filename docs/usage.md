@@ -34,11 +34,15 @@
 }
 ```
 
-拿到 run_id 后调用 `baton_wait`。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。续聊省略 harness 时按该目录下最近一次对应会话选择。
+MCP 默认在发送后等待本轮结果。仅在返回 `wait_timeout` 或显式后台派发后，用原运行 ID 调用 `baton_wait` 续等。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。续聊省略 harness 时按该目录下最近一次对应会话选择。
 
 ## 委派设置
 
-图形界面的“委派设置”对应本机 package.json 的 `baton.routing`。命令行和 MCP 共用这些规则。
+图形界面的“委派设置”可配置路由、权限和人工审批方式。命令行和 MCP 共用这些规则。
+
+- `baton.codebuddy.permissionMode` 控制 CodeBuddy 新会话。默认 `default` 使用常规权限，`acceptEdits` 自动允许编辑，`auto` 交给 CodeBuddy 自动审查。自动审查可能放行命令或写入文件，仅在可信项目启用。实际行为取决于版本、账号和原生策略，详见[权限模式](https://www.codebuddy.cn/docs/cli/permission-modes)。WorkBuddy 仍使用原生 default。MCP 调用方不能逐次更改权限模式。
+- `baton.approvalDialog` 对两个助手生效。Windows 默认开启，宿主按顺序显示操作详情，每次选择只对当前请求生效。弹窗期间 MCP 继续等待。关闭弹窗、选择改用命令行、关闭该选项或弹窗不可用时，主助手会收到 `needs_input` 和备用命令。
+- 以下路由选项位于 `baton.routing`。
 
 | 字段 | 取值和行为 |
 | --- | --- |
@@ -68,15 +72,16 @@
    > 通过 agent_baton 的 baton_send 让 CodeBuddy 在当前项目绝对目录中只读分析目录结构，禁止修改和执行命令。用 baton_wait 阻塞等待，有审批时通知我，完成后总结。
 
 3. 仅 CodeBuddy 完整版的新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页，不同步至 WorkBuddy 桌面端。
-4. Codex 桌面或其他 stdio 客户端可运行 `.\configure.ps1` 查看本机 TOML，按需放入受信任项目的 .codex/config.toml 或在客户端设置中添加。command 指向绝对路径 node.exe，args 仅含绝对路径 src/server.mjs。已有 Codex 会话不会自动加载此 MCP。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
+4. Codex 桌面或其他 stdio 客户端可运行 `.\configure.ps1` 查看本机 TOML，按需放入受信任项目的 .codex/config.toml 或在客户端设置中添加。command 指向绝对路径 node.exe。args 包含 src/server.mjs 的绝对路径和 `--long-wait`，配套设置 `tool_timeout_sec = 3600`，每次最多等待 59 分钟。未传该启动参数时按短超时客户端处理，每次最多等待 50 秒。已有 Codex 会话不会自动加载新配置。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
 
 ## 运行时与登录
 
 Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选用 runtime/node.exe 和 runtime/codebuddy/bin/codebuddy。第一次发送会在项目目录启动 --serve，向官方服务读取 authenticated 布尔值。已有登录不进行额外登录操作。CodeBuddy 未登录时返回 [官方快速入门](https://www.codebuddy.cn/docs/cli/quickstart)，用户打开 AgentBaton.pyw（或运行 login.cmd）点击登录，在浏览器授权后重试。不会读取其他应用的凭证文件。Web UI 的临时服务密码与腾讯账号登录是两回事。
 
 - 仅在本机回环地址提供官方服务，每个适配器和项目目录组合一个独立随机端口。CodeBuddy 自动打开使用官方带临时密码的 URL。密码不写入 MCP 回复或 Baton 状态文件，但可能出现在本机进程参数或浏览器历史中。不要分享地址。设置 openWeb 为 false 可禁用自动打开，baton_open 仍可手动触发。返回的 web_url 不包含密码。
-- 用户在本机终端运行 `.\approve.cmd <run_id>` 检查工具和参数，键入 YES 只批准这一次，其他输入拒绝。不要将该命令的审批动作交给模型。MCP 不暴露批准工具。官方 Web UI 中是否能直接接管另一个 ACP 连接的审批尚未确认。审批请求仅通过本地交互式控制台处理，其他未支持的反向 RPC 将返回错误。
-- 项目目录直接交给所选 CLI，按原生 default 权限执行，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与所选 CLI 正常的本地记录机制。
+- `web_auth` 为 `temporary` 时，请使用自动打开的页面或 `baton_open`。为 `fixed` 时，请输入该服务启动时的固定密码。控制台里的 run_id 只用于定位任务。配置文件保存后，旧 MCP 会拒绝新的发送、模型查询和打开网页请求。可继续等待或取消已有任务。重新启动 MCP 后再委派，使用新服务地址。仅修改外部密码文件内容或环境变量时，需先停止旧宿主并重启 MCP。
+- 命令行备用审批请本人运行 `.\approve.cmd <run_id>`，键入 YES 只批准本次，其他输入拒绝。多项请求逐项处理。MCP 不暴露批准工具。本机弹窗审批无需登录网页。待审批期间会在用户的 .agent-baton 目录保存宿主定位信息，同一配置路径改密码后仍可找到原任务。找不到审批时不会启动空宿主。
+- 项目目录直接交给所选 CLI，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与所选 CLI 正常的本地记录机制。
 - MCP 退出不会主动取消任务。stop.cmd 主动关闭本配置的空闲宿主和服务。运行时崩溃、操作系统强制清理子进程或重启可能中断任务。下次启动宿主将未完成运行标为 interrupted，不重发。
 
 ## 空闲退出时间
@@ -115,13 +120,13 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 | MCP 工具 | 参数 | 结果 |
 |---|---|---|
 | baton_models | cwd、可选 harness、session_id 和 details | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
-| baton_send | cwd 绝对目录、message、可选 harness、session_id、model、effort 和 context_window | 发出请求并返回 run_id、session_id、model、harness 和本机地址（仅 CodeBuddy）。相同会话正在执行时拒绝第二次发送 |
-| baton_wait | run_ids 数组、可选 timeout_ms | 任一运行结束或需要人工处理即返回。默认 240000 毫秒，上限一小时 |
+| baton_send | cwd 绝对目录、message、可选 harness、session_id、model、effort、context_window、background、timeout_ms | 默认等待本轮结束、需命令行审批或超时。并行派发使用 background 为 true，只返回回执。相同会话正在执行时拒绝第二次发送 |
+| baton_wait | run_ids 数组、可选 timeout_ms | 等待任一运行结束、需命令行审批或超时。timeout_ms 可缩短本次等待，不能超过启动参数指定的等待时限 |
 | baton_history | 可选 cwd 和 harness | 最近 20 次委派的标识和状态，不含正文 |
 | baton_open | run_id | 仅 CodeBuddy 可打开对应项目官方 Web UI |
 | baton_cancel | run_id | 请求宿主停止。需等待最终取消回执 |
 
-委派后直接 wait。wait_timeout 仅表示此次等待到期，保持原 run_ids 再等。单次窗口应小于客户端的工具超时。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消 wait 只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。
+wait_timeout 仅表示此次等待到期，立即保持原 run_ids 再等。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消等待只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。CLI 的 send 仍只返回回执，run 会等待一次。
 
 turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_tools 和 reported_diffs 仅汇总协议报告的失败工具及 diff，不代表完整磁盘差异或测试验收。未覆盖的结束原因返回 incomplete。Codex 仍需独立审核修改与测试结果。首版不支持运行中插入消息、自动重试、失败自动恢复或多用户隔离。
 

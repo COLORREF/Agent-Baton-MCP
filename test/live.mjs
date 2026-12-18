@@ -30,7 +30,7 @@ async function finish(r){
 }
 try{
   await start()
-  const first=await tool('send',{cwd,message:'Baton MCP test. Remember the word COBALT. Do not use tools. Only reply READY.'})
+  const first=await tool('send',{cwd,background:true,message:'Baton MCP test. Remember the word COBALT. Do not use tools. Only reply READY.'})
   console.log(first)
   const short=await tool('wait',{run_ids:[first.run_id],timeout_ms:1})
   console.log(short.state)

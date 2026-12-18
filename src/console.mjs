@@ -19,6 +19,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     else if(queue.length<20)queue.push(value)
   }
   line('Agent Baton | CodeBuddy | Closing this window hides status only.')
+  line('此窗口仅显示状态。run_id 是任务编号，不能用于网页登录。')
   line(process.cwd())
   process.on('message',m=>{if(typeof m?.baton==='string')line(m.baton)})
   const server=net.createServer(socket=>{

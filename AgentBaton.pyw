@@ -311,7 +311,7 @@ class CodeBuddyPage(ttk.Frame):
         opts = ttk.Frame(self)
         opts.grid(row=7, column=1, columnspan=2, sticky="w")
         ttk.Checkbutton(opts, text="自动打开网页", variable=self.web).pack(side="left")
-        ttk.Checkbutton(opts, text="显示服务控制台", variable=self.console).pack(side="left", padx=24)
+        ttk.Checkbutton(opts, text="显示状态控制台（不显示密码）", variable=self.console).pack(side="left", padx=24)
         label(self, "网页密码").grid(row=8, column=0, sticky="w")
         mode = ttk.Combobox(self, values=self.modes, textvariable=self.mode, state="readonly", width=16)
         mode.grid(row=8, column=1, sticky="w", pady=(15, 8))
@@ -334,7 +334,7 @@ class CodeBuddyPage(ttk.Frame):
         self.create.grid() if idx == 1 else self.create.grid_remove()
         self.pick.grid() if idx in (1, 3) else self.pick.grid_remove()
         self.ref.grid() if idx else self.ref.grid_remove()
-        self.hint.configure(text=("每次启动服务时生成，和腾讯账号密码无关。",
+        self.hint.configure(text=("临时密码由服务生成。请用自动打开的页面或 baton_open 登录。",
                                   "选择已有的单行密码文件。只保存路径，不读取内容。",
                                   "只填环境变量名，例如 BATON_WEB_PASSWORD，不要填密码。",
                                   "16–256 位，明文存入 package.json。请勿提交或分享此文件。")[idx])
@@ -727,6 +727,19 @@ class Settings(tk.Tk):
                                       values=("询问用户", "优先匹配的默认模型，否则询问"))
         self.ambiguity.pack(anchor="w", pady=8)
         label(routing, "未指定模型时沿用对应助手的默认设置。续聊保留原助手和会话模型。", True).pack(anchor="w")
+        ttk.Separator(routing).pack(fill="x", pady=14)
+        label(routing, "CodeBuddy 新会话权限").pack(anchor="w")
+        self.permissions = {
+            "default · 沿用原生常规审批": "default",
+            "auto · 由 CodeBuddy 自动审查操作": "auto",
+            "acceptEdits · 自动允许编辑，命令仍需检查": "acceptEdits",
+        }
+        self.permission = ttk.Combobox(routing, values=list(self.permissions), state="readonly", width=46)
+        self.permission.pack(anchor="w", pady=6)
+        label(routing, "auto 可能自动执行命令和写入文件。仅在可信项目启用，实际行为由 CodeBuddy 决定。", True).pack(anchor="w")
+        self.dialogs = tk.BooleanVar(self)
+        ttk.Checkbutton(routing, text="需要人工确认时弹窗（所有助手，关闭后使用 approve.cmd）",
+                        variable=self.dialogs).pack(anchor="w", pady=8)
         general = ttk.Frame(self.tabs, padding=24)
         self.tabs.add(general, text="常规与接入")
         self.idle = tk.StringVar(self)
@@ -790,6 +803,9 @@ class Settings(tk.Tk):
         self.fallback.set(policy.get("autoFallback", False))
         self.match.current(int(policy.get("modelMatch") == "exact"))
         self.ambiguity.current(int(policy.get("ambiguousModel") == "prefer_default"))
+        mode = settings.get("codebuddy", {}).get("permissionMode", "default")
+        self.permission.current(list(self.permissions.values()).index(mode) if mode in self.permissions.values() else 0)
+        self.dialogs.set(settings.get("approvalDialog", True))
         self.idle.set(settings.get("idleMinutes", 90))
         for page in self.pages:
             page.load(settings)
@@ -799,7 +815,7 @@ class Settings(tk.Tk):
 
     def snapshot(self):
         values = [self.idle.get(), self.node_path.get(), self.order.get(),
-                  self.fallback.get(), self.match.get(), self.ambiguity.get()]
+                  self.fallback.get(), self.match.get(), self.ambiguity.get(), self.permission.get(), self.dialogs.get()]
         for page in self.pages:
             values.extend(v.get() for v in vars(page).values() if isinstance(v, tk.Variable))
             values.extend(v.get() for v in getattr(page, "refs", {}).values())
@@ -830,6 +846,8 @@ class Settings(tk.Tk):
         if not value.isdecimal() or not 1 <= int(value) <= 525600:
             raise ValueError("空闲退出时间应为 1 至 525600 分钟的整数。")
         data["idleMinutes"] = int(value)
+        data["approvalDialog"] = self.dialogs.get()
+        data.setdefault("codebuddy", {})["permissionMode"] = self.permissions[self.permission.get()]
         data.setdefault("routing", {}).update(
             priority=self.orders[self.order.get()], autoFallback=self.fallback.get(),
             modelMatch=("smart", "exact")[self.match.current()],
@@ -846,13 +864,13 @@ class Settings(tk.Tk):
             page.apply(data)
         save_document(CONFIG, self.raw, doc)
         self.read()
-        self.status.set("配置已保存。请重新启动 MCP 使修改生效。")
+        self.status.set("已保存。旧服务仍用原密码。请先处理已有任务，再重启 MCP，使用新网页地址。")
 
     def copy_toml(self):
         exe, server = node(self.node_path.get().strip()), str(ROOT / "src/server.mjs")
         quote = lambda p: json.dumps(p, ensure_ascii=False)
         self.clipboard_clear()
-        self.clipboard_append(f"[mcp_servers.agent_baton]\ncommand = {quote(exe)}\nargs = [{quote(server)}]\ntool_timeout_sec = 3600\n")
+        self.clipboard_append(f"[mcp_servers.agent_baton]\ncommand = {quote(exe)}\nargs = [{quote(server)}, '--long-wait']\ntool_timeout_sec = 3600\n")
         self.status.set("已复制 Codex 配置。")
 
     def stop(self):

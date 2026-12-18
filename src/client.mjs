@@ -2,9 +2,9 @@ import net from 'node:net'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import {setTimeout as delay} from 'node:timers/promises'
-import {root,pipe,sign,nonce} from './config.mjs'
+import {root,currentHost,approvalHost,checkSettings,nonce} from './config.mjs'
 
-function request(name,args,signal){
+function request(name,args,signal,{pipe,sign}=currentHost){
   return new Promise((ok,no)=>{
     const socket=net.connect(pipe)
     const abort=()=>socket.destroy()
@@ -36,6 +36,14 @@ function request(name,args,signal){
   })
 }
 export async function call(name,args={},signal,autoStart=true){
+  if(['send','models','open'].includes(name))checkSettings()
+  if(name==='inspect'||name==='decide'){
+    try{return await request(name,args,signal,approvalHost(args.run_id))}
+    catch(e){
+      if(!['ENOENT','ECONNREFUSED'].includes(e.code))throw e
+      throw Error('找不到待审批请求。请核对安装目录和 run_id，并用 baton_wait 确认任务仍在等待审批。宿主可能已停止。')
+    }
+  }
   for(let i=0;i<50;i++){
     signal?.throwIfAborted()
     try{return await request(name,args,signal)}
@@ -43,6 +51,7 @@ export async function call(name,args={},signal,autoStart=true){
       if(!['ENOENT','ECONNREFUSED'].includes(e.code))throw e
       if(!autoStart)return {stopping:false}
       if(!i){
+        checkSettings()
         const host=spawn(process.execPath,['src/host.mjs'],{cwd:root,detached:true,windowsHide:true,stdio:'ignore'})
         host.unref()
       }

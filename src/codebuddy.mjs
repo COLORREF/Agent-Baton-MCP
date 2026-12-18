@@ -41,7 +41,9 @@ export class CodeBuddy {
     this.url='http://'+host+':'+this.port
     const visible=this.options.showConsole===true&&process.platform==='win32'
     const args=visible?['--import',new URL('./console.mjs',import.meta.url).href]:[]
-    args.push(this.entry,'--serve','--host',host,'--port',String(this.port),'--auth','password','--permission-mode','default')
+    const mode=this.env.CODEBUDDY_FORCE_LITE_WB_BUNDLE==='1'?'default':this.options.permissionMode??'default'
+    if(!['default','auto','acceptEdits'].includes(mode))throw Error('不支持的 CodeBuddy 权限模式，请检查委派设置。')
+    args.push(this.entry,'--serve','--host',host,'--port',String(this.port),'--auth','password','--permission-mode',mode)
     if(!persist)args.push('--no-session-persistence')
     this.child=spawn(process.execPath,args,{
       cwd:this.cwd,windowsHide:!visible,detached:visible,stdio:visible?['ignore','ignore','ignore','ipc']:'ignore',
@@ -56,7 +58,11 @@ export class CodeBuddy {
           headers:this.headers(),signal:AbortSignal.timeout(4000),redirect:'error'})
         if(r.ok){
           const {data}=await r.json()
-          if(data?.authenticated===true){this.log('Ready: '+this.url);return this}
+          if(data?.authenticated===true){
+            this.log('Ready: '+this.url)
+            if(visible)this.log(this.webInfo().web_hint)
+            return this
+          }
           if(data?.authenticated===false)throw Error(this.login)
         }
       }catch(e){if(e.message===this.login)throw e}
@@ -69,6 +75,11 @@ export class CodeBuddy {
   }
   headers(){
     return {'x-codebuddy-request':'1',Authorization:'Bearer '+this.password,'Content-Type':'application/json',Accept:'application/json, text/event-stream'}
+  }
+  webInfo(){
+    return {web_url:this.url,web_auth:this.fixed?'fixed':'temporary',
+      web_hint:this.fixed?'请在本次服务的网页输入启动时配置的固定密码。控制台不显示密码。':
+        '临时密码不会显示。请用 baton_open 打开自动登录页，或运行 baton.cmd open --run-id <run_id>。普通链接不含密码。'}
   }
   open(){
     if(process.platform!=='win32')throw Error('当前自动打开功能仅支持 Windows')
