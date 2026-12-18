@@ -24,7 +24,7 @@ async function handle({method,id,params}){
     return
   }
   const ok=result=>send(id,{result})
-  if(method==='initialize')return ok({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(params?.protocolVersion)?params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'agent-baton',version:'0.2.0'}})
+  if(method==='initialize')return ok({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(params?.protocolVersion)?params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'agent-baton',version:'0.3.0'}})
   if(method==='ping')return ok({})
   if(method==='tools/list')return ok({tools})
   if(method!=='tools/call'||!tools.some(t=>t.name===params?.name))return send(id,{error:{code:-32601,message:'Unknown method or tool'}})
