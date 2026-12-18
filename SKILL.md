@@ -21,6 +21,12 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 成功发出后，`run` 输出两行 JSON，先是回执（保留 run_id、session_id、cwd、harness），再是一次阻塞等待的结果。默认等待 240 秒。给终端命令留足启动和等待时间。若终端限制较短，用 `--timeout-ms 40000` 缩短单次等待。终端返回后台进程句柄时继续等待该进程，不要再次发送。
 
+## 思考与窗口
+
+- 未指定时省略对应参数。用户说“最高思考等级和最高上下文”时传 `--effort highest --context-window highest`，最低用 `lowest`。明确要求高档传 `high`，明确指定 Max 档传 `max`，开启或关闭思考用 `enabled` 或 `disabled`。指定 1M 传 `--context-window 1M`。原生设置用 `default`。MCP 对应参数是 `effort` 和 `context_window`。
+- 模型有歧义时同时列出候选中已有的 efforts 和 max_input_tokens，保留原档位要求等待用户选择。标称上限不能当作已启用窗口。用 `models --details` 按需查询当前会话，不要为每个候选创建会话。
+- 出现 `effort_unsupported`、`context_window_unsupported`、`context_window_unverified`、`option_unverified` 或回读失败时，不调用 wait，不自行降级。说明限制并询问用户。成功回执的 effort 和 context_window 是发送前观测值，null 表示未知。
+
 ## 处理结果
 
 仅有 run_id 时才等待。若回执有 skipped，说明前面的助手在发送前被跳过，向用户说明实际助手与模型。

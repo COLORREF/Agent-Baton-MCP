@@ -17,6 +17,8 @@
       "enabled": false,
       "exe": "",
       "configDir": "",
+      "defaultEffort": "default",
+      "defaultContextWindow": "default",
       "defaultModel": ""
     },
     "codebuddy": {
@@ -24,6 +26,8 @@
       "entry": "runtime/codebuddy/bin/codebuddy",
       "openWeb": true,
       "showConsole": false,
+      "defaultEffort": "default",
+      "defaultContextWindow": "default",
       "defaultModel": "",
       "password": "",
       "passwordEnv": "",

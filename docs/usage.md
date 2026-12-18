@@ -85,6 +85,25 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 
 例如，发送后没有再调用工具，任务运行了两小时，期间不会被空闲计时中止。任务结束后，宿主可能在下一次检查时退出。若一直通过 `baton_wait` 等待，计时从等待返回时重新开始。单独在网页中续聊不会重置计时，长时间只用网页时可调大此值。
 
+## 会话档位
+
+`baton_send` 和命令行 run、send 均可按任务指定，图形配置的 CodeBuddy 和 WorkBuddy 页可独立设置默认值。选择模型后重新查询可在临时、不持久化的 ACP 会话中核对档位。图形工具不会发送推理消息。
+
+| MCP | 命令行 | 每个助手的配置字段 | 取值 |
+| --- | --- | --- | --- |
+| effort | --effort | defaultEffort | default、enabled、disabled、minimal、low、medium、high、xhigh、max、highest、lowest |
+| context_window | --context-window | defaultContextWindow | default、highest、lowest、200K、1M 或具体正整数 Token 数。K 和 M 分别表示 1000 和 1000000 |
+
+新建任务优先使用显式参数，其次使用该助手的默认值。两者均未设置时沿用 CLI 原生配置。续聊同模型时，Baton 会根据历史委派记录重新验证并应用上次请求的档位，切换模型后不沿用旧要求。显式 default 表示本次不覆盖 CLI 当前值，不能保证清除已有的会话设置。
+
+例如 `{"cwd":"D:/projects/demo","model":"deepseek","effort":"highest","context_window":"highest","message":"只读检查项目入口"}`。模型先于档位解析。歧义候选可附带模型声明的能力。确认型号后保留两个档位参数，使用精确模型 ID 再发送。
+
+- 思考档位按 minimal、low、medium、high、xhigh、max 排序，取当前会话可选值与模型声明等级的交集。enabled 和 disabled 不参与高低排序。明确指定 max 时不改用 xhigh。
+- 上下文按可选窗口的数值选取。若 CLI 不提供选择器，只有当前预算已确认与指定值一致才接受。此时 highest 还要求当前预算等于标称上限，无法推断最低档。切换模型时清除旧用量信息。
+- 调用 `baton_models` 传 `details: true`（命令行 `models --details`），模型列表附带厂商声明的 efforts、max_input_tokens，capabilities 仅描述当前会话。context_windows 为空表示当前未提供窗口选择器。实际窗口来自 context_window 配置项或 usage_update.size，未知返回 null。
+- 不支持或无法验证时，返回 effort_unsupported、context_window_unsupported、context_window_unverified 或 option_unverified。协议拒绝写入或回读不匹配时也可能返回工具错误。没有 run_id 就不要调用 wait。设置按顺序应用，若后续失败，已写入的会话设置可能保留，但不提交任务正文。
+- 运行回执中的 effort、context_window 为提交前核对的值。原生服务可能在推理过程中动态调整。历史记录中的 preferences 保存请求的档位策略。
+
 ## 工具契约
 
 只需编辑 package.json 的 baton 部分。baton.idleMinutes 控制空闲时间，baton.codebuddy 包含以下设置。修改前停止旧宿主，重启 MCP 后生效。
@@ -95,8 +114,8 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 
 | MCP 工具 | 参数 | 结果 |
 |---|---|---|
-| baton_models | cwd、可选 harness 和 session_id | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
-| baton_send | cwd 绝对目录、message、可选 harness、session_id 和 model | 发出请求并返回 run_id、session_id、model、harness 和本机地址（仅 CodeBuddy）。相同会话正在执行时拒绝第二次发送 |
+| baton_models | cwd、可选 harness、session_id 和 details | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
+| baton_send | cwd 绝对目录、message、可选 harness、session_id、model、effort 和 context_window | 发出请求并返回 run_id、session_id、model、harness 和本机地址（仅 CodeBuddy）。相同会话正在执行时拒绝第二次发送 |
 | baton_wait | run_ids 数组、可选 timeout_ms | 任一运行结束或需要人工处理即返回。默认 240000 毫秒，上限一小时 |
 | baton_history | 可选 cwd 和 harness | 最近 20 次委派的标识和状态，不含正文 |
 | baton_open | run_id | 仅 CodeBuddy 可打开对应项目官方 Web UI |

@@ -72,68 +72,16 @@ def cli_env(directory=None):
     return env
 
 
-def query_models(command, directory=None):
-    if directory:
-        # Lite-WB exposes the model list over HTTP ACP, not stdio on 5.13.1.
-        source = """import {CodeBuddy} from './src/codebuddy.mjs'
-        const app=new CodeBuddy(process.argv[2],{})
-        const timer=setTimeout(()=>{app.stop();process.exit(1)},90000)
-        app.entry=process.argv[1]
-        app.env={CODEBUDDY_FORCE_LITE_WB_BUNDLE:'1'}
-        try {
-          await app.start({persist:false})
-          const {models,current}=await app.session()
-          console.log(JSON.stringify({ids:models.map(m=>m.id),current}))
-        } catch(e) {
-          console.log(JSON.stringify({error:e.message===app.login?'login':'models'}))
-        } finally {clearTimeout(timer);app.stop()}"""
-        response = sp.run([command[0], "--input-type=module", "-e", source, command[1], str(workspace())],
-                          env=cli_env(directory), cwd=ROOT, creationflags=HIDDEN,
-                          capture_output=True, timeout=100, check=True)
-        result = json.loads(response.stdout)
-        if result.get("error") == "login":
-            raise ValueError("请先点击内置 CLI 登录。")
-        if not result.get("ids"):
-            raise ValueError("无法获取模型。若显示已登录但认证失败，请退出内置 CLI 账号后重新登录。")
-        return result["ids"], result.get("current") or "未指定"
-    # Local ACP handshake. Never issue session/prompt or approve a tool.
-    cwd = workspace()
-    proc = sp.Popen([*command, "--acp", "--no-session-persistence"], cwd=cwd, stdin=sp.PIPE, stdout=sp.PIPE,
-                    stderr=sp.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                    creationflags=HIDDEN, env=cli_env(directory))
-    def send(number, method, params):
-        proc.stdin.write(json.dumps(dict(jsonrpc="2.0", id=number, method=method, params=params)) + "\n")
-        proc.stdin.flush()
-
-    timer = threading.Timer(40, lambda: proc.kill() if proc.poll() is None else None)
-    timer.start()
-    try:
-        send(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-        for line in proc.stdout:
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(msg, dict) or "method" in msg:
-                continue
-            if "error" in msg:
-                raise ValueError("CLI 拒绝查询，请检查登录状态和 CLI 版本。")
-            if msg.get("id") == 1:
-                send(2, "session/new", {"cwd": str(cwd), "mcpServers": []})
-            elif msg.get("id") == 2:
-                data = msg["result"].get("models") or {}
-                ids = [item["modelId"] for item in data.get("availableModels", []) if item.get("modelId")]
-                if ids:
-                    return ids, data.get("currentModelId") or "未指定"
-                break
-        raise ValueError("未取得模型列表。请检查登录、网络或 CLI 路径。")
-    finally:
-        timer.cancel()
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
-        proc.stdin.close()
-        proc.stdout.close()
+def query_models(command, directory=None, selected=""):
+    response = sp.run([command[0], str(ROOT / "src/model-info.mjs"), command[1], str(workspace()), selected],
+                      env=cli_env(directory), cwd=ROOT, creationflags=HIDDEN,
+                      capture_output=True, timeout=100, check=True)
+    result = json.loads(response.stdout)
+    if result.get("error") == "login":
+        raise ValueError("请先登录所选 CLI。")
+    if not result.get("models"):
+        raise ValueError("无法获取模型。若显示已登录但认证失败，请退出 CLI 账号后重新登录。")
+    return result
 
 
 def stop_host():
@@ -260,6 +208,61 @@ def label(parent, text, hint=False):
     return ttk.Label(parent, text=text, style="Hint.TLabel" if hint else "TLabel")
 
 
+class ModelOptions(ttk.Frame):
+    def __init__(self, page):
+        super().__init__(page)
+        self.page = page
+        self.info = {}
+        page.effort = tk.StringVar(page, "default")
+        page.window = tk.StringVar(page, "default")
+        row = ttk.Frame(self)
+        row.pack(fill="x")
+        label(row, "思考等级  ").pack(side="left")
+        self.level = ttk.Combobox(row, textvariable=page.effort, width=13, state="readonly")
+        self.level.pack(side="left")
+        label(row, "    上下文  ").pack(side="left")
+        self.size = ttk.Combobox(row, textvariable=page.window, width=14)
+        self.size.pack(side="left")
+        label(row, "  default 原生 · highest 最高 · lowest 最低", True).pack(side="left")
+        self.hint = label(self, "", True)
+        self.hint.pack(anchor="w")
+        page.model.trace_add("write", self.refresh)
+        self.refresh()
+
+    def refresh(self, *_):
+        selected = self.page.model.get().strip() or self.info.get("current")
+        model = next((m for m in self.info.get("models", []) if m["id"] == selected), {})
+        caps = self.info.get("capabilities", {}) if selected == self.info.get("selected") else {}
+        levels = caps.get("efforts", model.get("efforts") or [])
+        windows = caps.get("context_windows", [])
+        base = ["default", "highest", "lowest"]
+        self.level.configure(values=base + levels)
+        self.size.configure(values=base + [str(n) for n in windows])
+        limit = model.get("max_input_tokens") or "未知"
+        current = caps.get("context_window") or "未确认"
+        suffix = "请重新选择思考等级" if self.page.effort.get() not in base + levels else "可输入 1M，发送前校验"
+        self.hint.configure(text=f"标称输入上限 {limit} · 探测窗口 {current} · {suffix}")
+
+    def update_models(self, result):
+        self.info = result
+        ids = [m["id"] for m in result["models"]]
+        self.page.models.configure(values=["", *ids])
+        self.refresh()
+        self.page.app.status.set(f"已获取 {len(ids)} 个模型。选择后再次查询可核对会话档位。")
+
+    def load(self, cfg):
+        self.info = {}
+        self.page.effort.set(cfg.get("defaultEffort", "default"))
+        self.page.window.set(cfg.get("defaultContextWindow", "default"))
+        self.refresh()
+
+    def apply(self, data):
+        value = self.page.window.get().strip().lower() or "default"
+        if value not in ("default", "lowest", "highest") and not re.fullmatch(r"[1-9][0-9]*(?:[.][0-9]+)?[km]?", value):
+            raise ValueError("上下文请填写 default、highest、lowest、1M、200K 或正整数。")
+        data.update(defaultEffort=self.page.effort.get(), defaultContextWindow=value)
+
+
 class CodeBuddyPage(ttk.Frame):
     key, title = "codebuddy", "CodeBuddy Code"
     modes = ("随机密码", "密码文件", "环境变量", "固定密码（JSON）")
@@ -302,7 +305,8 @@ class CodeBuddyPage(ttk.Frame):
         self.refresh = ttk.Button(self, text="获取模型", command=self.fetch)
         self.refresh.grid(row=4, column=2, sticky="e")
         label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=5, column=1, columnspan=2, sticky="w")
-        ttk.Separator(self).grid(row=6, column=0, columnspan=3, sticky="ew", pady=16)
+        self.options = ModelOptions(self)
+        self.options.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
         label(self, "启动选项").grid(row=7, column=0, sticky="w")
         opts = ttk.Frame(self)
         opts.grid(row=7, column=1, columnspan=2, sticky="w")
@@ -376,6 +380,7 @@ class CodeBuddyPage(ttk.Frame):
         if self.entry.get() != entry:
             self.entry.set(entry)
         self.model.set(c.get("defaultModel", ""))
+        self.options.load(c)
         self.web.set(c.get("openWeb", True))
         self.console.set(c.get("showConsole", False))
         self.refs[self.modes[1]].set(c.get("passwordFile", ""))
@@ -403,6 +408,7 @@ class CodeBuddyPage(ttk.Frame):
         if idx == 3 and not re.fullmatch(r"[-A-Za-z0-9._~+/=]{16,256}", self.refs[self.mode.get()].get()):
             raise ValueError("网页密码应为 16–256 位字母、数字或 ._~+/=-，请勿使用账号密码。")
         existing = data.setdefault(self.key, {})
+        self.options.apply(existing)
         fallback = existing.get("passwordFile", "") if idx == 2 and self.mode.get() == self.original_mode else ""
         existing.update(enabled=self.enabled.get(), entry=self.entry.get().strip(),
             defaultModel=self.model.get().strip(), openWeb=self.web.get(), showConsole=self.console.get(),
@@ -465,13 +471,11 @@ class CodeBuddyPage(ttk.Frame):
             if command != self.command():
                 self.app.status.set("CLI 路径已更改，请重新查询。")
                 return
-            ids, current = result
-            self.models.configure(values=["", *ids])
-            self.app.status.set(f"已获取 {len(ids)} 个模型，原生当前模型为 {current}。请选择后保存。")
-        self.app.run("正在查询可用模型…", lambda: query_models(command), done)
+            self.options.update_models(result)
+        selected = self.model.get().strip()
+        self.app.run("正在查询可用模型…", lambda: query_models(command, selected=selected), done)
 
 
-# Register one page per adapter. Each page owns its schema and CLI actions.
 def workbuddy_entry(exe):
     folder = exe.parent
     if exe.name.lower() == "workbuddy.exe":
@@ -520,6 +524,8 @@ class WorkBuddyPage(ttk.Frame):
         self.models = ttk.Combobox(row, textvariable=self.model)
         self.models.pack(side="left", expand=True, fill="x")
         ttk.Button(row, text="查询模型", command=self.fetch).pack(side="left", padx=6)
+        self.options = ModelOptions(self)
+        self.options.pack(fill="x", pady=(8, 0))
         self.state_label = label(self, "内置 CLI 状态待检测")
         self.state_label.pack(anchor="w", pady=14)
         bar = ttk.Frame(self)
@@ -565,10 +571,9 @@ class WorkBuddyPage(ttk.Frame):
         command, directory = self.command(), self.config_dir()
         def done(result):
             if command == self.command() and directory == self.config_dir():
-                ids, current = result
-                self.models.configure(values=["", *ids])
-                self.app.status.set(f"已取得 {len(ids)} 个模型，当前模型 {current}。")
-        self.app.run("正在查询内置 CLI 模型…", lambda: query_models(command, directory), done)
+                self.options.update_models(result)
+        selected = self.model.get().strip()
+        self.app.run("正在查询内置 CLI 模型…", lambda: query_models(command, directory, selected), done)
 
     def refresh_path(self, *_):
         self.models.configure(values=())
@@ -592,6 +597,7 @@ class WorkBuddyPage(ttk.Frame):
         self.enabled.set(cfg.get("enabled", False))
         self.directory.set(cfg.get("configDir") or str(Path.home()/".workbuddy"))
         self.model.set(cfg.get("defaultModel", ""))
+        self.options.load(cfg)
         self.initial = self.snapshot()
 
     def snapshot(self):
@@ -602,6 +608,7 @@ class WorkBuddyPage(ttk.Frame):
         if enabled:
             self.command()
             self.config_dir()
+        self.options.apply(data.setdefault(self.key, {}))
         if self.initial != self.snapshot():
             data.setdefault(self.key, {}).update(enabled=enabled, exe=exe, configDir=directory, defaultModel=model)
 

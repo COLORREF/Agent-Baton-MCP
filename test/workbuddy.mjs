@@ -37,7 +37,11 @@ http.createServer(async(req,res)=>{
     res.write(JSON.stringify({method:'session/update',params:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:reply}}}})+'\n')
     return send({id,result:{stopReason:'end_turn'}})
   }
-  send({id,result:{sessionId:params.sessionId||'mock',models:{currentModelId:lite?'lite':'full',availableModels:[{modelId:'other'},{modelId:'ds-pro'},{modelId:'ds-fast'}]}}})
+  const configOptions=[
+    {id:'thought_level',currentValue:params.configId==='thought_level'?params.value:'enabled',options:[{value:'high'},{value:'max'}]},
+    {id:'context_window',currentValue:'1000000',options:[{value:'200000'},{value:'1000000'}]}
+  ]
+  send({id,result:{configOptions,sessionId:params.sessionId||'mock',models:{currentModelId:lite?'lite':'full',availableModels:[{modelId:'other'},{modelId:'ds-pro'},{modelId:'ds-fast'}]}}})
 }).listen(Number(process.argv[process.argv.indexOf('--port')+1]),'127.0.0.1')
 `)
   process.env.BATON_CONFIG=path.join(root,'config.json')
@@ -94,7 +98,15 @@ http.createServer(async(req,res)=>{
       assert.equal(lines[0].run_id,undefined)
     }
     assert.equal(invoke(['history','--cwd','.'])[0].length,3)
-    const [receipt,done]=invoke(['run','--harness','workbuddy','--stdin'],message)
+    const [bad]=invoke(['run','--harness','codebuddy','--context-window','2M','--stdin'],message)
+    assert.equal(bad.state,'context_window_unsupported')
+    assert.equal(bad.run_id,undefined)
+    const [receipt,done]=invoke(['run','--harness','workbuddy','--model','lite','--effort','highest','--context-window','1M','--stdin'],message)
+    assert.equal(done.effort,'max')
+    assert.equal(done.context_window,1000000)
+    assert.equal(invoke(['models','--details','--harness','workbuddy'])[0].capabilities.context_window,1000000)
+    const [,follow]=invoke(['run','--session-id',receipt.session_id,'--stdin'],message)
+    assert.equal(follow.effort,'max')
     assert.equal(receipt.cwd,fs.realpathSync.native(cwd))
     assert.equal(done.summary,message)
     assert.equal(done.run_id,receipt.run_id)

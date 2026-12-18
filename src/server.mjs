@@ -1,3 +1,4 @@
+import {efforts} from './options.mjs'
 import {createInterface} from 'node:readline'
 import {call} from './client.mjs'
 const string={type:'string',minLength:1}
@@ -5,9 +6,11 @@ const tool=(name,description,properties,required=Object.keys(properties))=>({
   name:'baton_'+name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}
 })
 const harness={type:'string',enum:['codebuddy','workbuddy'],description:'Pass the exact harness named by the user. Otherwise omit to use configured routing. Never silently substitute another harness.'}
+const effort={type:'string',enum:efforts,description:'Omit unless requested. Highest available = highest, literal Max tier = max.'}
+const context_window={anyOf:[{type:'integer',minimum:1},{type:'string'}],description:'Token budget, e.g. 1M, 200K, highest, lowest, default. Omit unless requested.'}
 const tools=[
-  tool('models','Query the selected CLI models. Without session_id this creates an empty session. No message is sent.',{harness,cwd:string,session_id:string},['cwd']),
-  tool('send','Delegate once. Pass the requested model ID or keywords verbatim, omit if unspecified. Only wait with run_id. For model_ambiguous ask the user to choose an exact ID on the returned harness. For model_not_found report the mismatch. Never retry automatically.',{harness,cwd:string,message:string,session_id:string,model:string},['cwd','message']),
+  tool('models','Query the selected CLI models. Without session_id this creates an empty session. No message is sent. details includes model limits and current session options.',{harness,cwd:string,session_id:string,details:{type:'boolean'}},['cwd']),
+  tool('send','Delegate once. Pass the requested model ID or keywords verbatim, omit if unspecified. Only wait with run_id. For model_ambiguous ask the user to choose an exact ID on the returned harness. For model_not_found report the mismatch. For unsupported/unverified options report the issue and ask. Never downgrade or retry automatically.',{harness,cwd:string,message:string,session_id:string,model:string,effort,context_window},['cwd','message']),
   tool('wait','Block until any turn ends or needs human input. Retry wait_timeout with same IDs. A turn end is not verified task success.',{run_ids:{type:'array',items:string,minItems:1,maxItems:100},timeout_ms:{type:'integer',minimum:1,maximum:3600000}},['run_ids']),
   tool('history','Recent Baton runs and session IDs. Do not poll.',{harness,cwd:string},[]),
   tool('open','CodeBuddy only. Open official Web UI for this project. Select the session if necessary.',{run_id:string}),

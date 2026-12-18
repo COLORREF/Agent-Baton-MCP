@@ -1,3 +1,4 @@
+import {switchModel} from './options.mjs'
 const supported=['codebuddy','workbuddy']
 
 export function routes(request,settings,previous){
@@ -64,8 +65,7 @@ export async function prepare(order,connect,request,policy,signal){
           continue
         }
         if(selected.id!==conn.current){
-          await conn.rpc('session/set_model',{sessionId:conn.sessionId,modelId:selected.id})
-          conn.current=selected.id
+          await switchModel(conn,selected.id)
         }
       }
       return {harness,app,conn,skipped:skipped.length?skipped:undefined}

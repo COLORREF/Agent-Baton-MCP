@@ -24,6 +24,21 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 
 例如“请用 CodeBuddy 的 DeepSeek 检查项目”会限定 CodeBuddy。若有多个 DeepSeek 模型，Codex 应列出候选供你选择。只说“用 DeepSeek 检查项目”则按上述 CLI 设置选择。参见[返回状态与配置字段](docs/usage.md#委派设置)。
 
+## 思考等级与上下文窗口
+
+在各助手页面选择默认模型，再点“获取模型”或“查询模型”核对会话档位。思考等级与上下文均可留在 `default`，也可设为 `highest`、`lowest` 或指定具体值。长上下文和深度思考可能消耗更多额度。
+
+> 使用 CodeBuddy 的 DeepSeek 模型，最高思考等级和最高上下文，只读检查当前项目。若有多个模型，先让我选择。
+
+上面的要求对应 `model: "deepseek"`、`effort: "highest"`、`context_window: "highest"`。若用户指定 Max 档则传 `max`，指定 1M 则传 `1M`。模型标称上限无法证明当前已开启该窗口。无法验证时停止派发并返回原因。
+
+```powershell
+& 'D:\Agent Baton MCP\baton.cmd' models --harness codebuddy --details
+& 'D:\Agent Baton MCP\baton.cmd' run --harness codebuddy --model deepseek-v4.1-flash --effort highest --context-window 1M --message "Review README only"
+```
+
+详见[会话档位与验证规则](docs/usage.md#会话档位)。
+
 ## 在当前 Codex 对话中按路径委派
 
 配置好助手后，在**目标项目**的 Codex 对话里粘贴以下提示词，替换安装路径和任务即可。无需修改 Codex 全局配置、重启会话或单独安装技能。Codex 需要能读取安装目录、运行本机命令并访问目标项目。按路径读取 [SKILL.md](SKILL.md) 可以直接获得调用说明。仅提及目录名不保证客户端自动加载技能。
@@ -83,6 +98,6 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/offline.mjs`、`test/routing.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
 本项目采用 [MIT 许可证](LICENSE)。

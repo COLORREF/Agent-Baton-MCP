@@ -1,3 +1,4 @@
+import {configure,capabilities,efforts,tokens} from './options.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import net from 'node:net'
@@ -112,6 +113,9 @@ async function dispatch(name,a,signal){
       if(a.session_id!==undefined && (typeof a.session_id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(a.session_id)))throw Error('Invalid session id')
       const previous=a.session_id&&[...runs.values()].reverse().find(r=>r.session_id===a.session_id&&r.cwd===cwd)
       if(a.model!==undefined&&(typeof a.model!=='string'||!a.model.trim()))throw Error('Invalid model')
+      if(a.effort!==undefined&&!efforts.includes(a.effort))throw Error('Invalid effort')
+      if(a.context_window!==undefined&&!['default','highest','lowest'].includes(a.context_window)&&
+        (!['string','number'].includes(typeof a.context_window)||!tokens(a.context_window)))throw Error('Invalid context_window')
       const order=routes(a,settings,previous?.harness)
       const lock=key(order[0],a.session_id)
       if(a.session_id && busy.has(lock))throw Error('Session busy')
@@ -126,9 +130,20 @@ async function dispatch(name,a,signal){
         const cfg=app.options
         if(name==='models'){
           busy.delete(lock)
-          return {harness,skipped,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,models:conn.models}
+          return {harness,skipped,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,
+            capabilities:a.details?capabilities(conn):undefined,
+            models:a.details?conn.models:conn.models.map(({id,name})=>({id,name}))}
         }
-        const run={harness,skipped,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:harness==='codebuddy'?app.url:undefined}
+        const defaults=a.session_id
+          ?(previous?.model===conn.current?previous.preferences??{}:{})
+          :{effort:cfg.defaultEffort,context_window:cfg.defaultContextWindow}
+        const preferences={effort:a.effort??defaults.effort??'default',
+          context_window:a.context_window??defaults.context_window??'default'}
+        const issue=await configure(conn,preferences)
+        signal.throwIfAborted()
+        if(issue){busy.delete(lock);return {...issue,harness,skipped}}
+        const {effort,context_window}=capabilities(conn)
+        const run={harness,skipped,effort,context_window,preferences,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:harness==='codebuddy'?app.url:undefined}
         runs.set(run.run_id,run)
         update(run,'running')
         busy.add(key(harness,conn.sessionId))

@@ -6,10 +6,11 @@ const usage=`Agent Baton | run from the target project, no Codex registration re
   baton.cmd run  --stdin [--harness workbuddy|codebuddy] [--model ID] [--cwd DIR]
   baton.cmd send --message "task" [--harness NAME] [--model ID] [--cwd DIR]
   baton.cmd wait --run-id ID [--run-id ID ...] [--timeout-ms 240000]
-  baton.cmd models [--harness NAME] [--cwd DIR] [--session-id ID]
+  baton.cmd models [--details] [--harness NAME] [--cwd DIR] [--session-id ID]
   baton.cmd history [--harness NAME] [--cwd DIR]
   baton.cmd open --run-id ID    (CodeBuddy only)
   baton.cmd cancel --run-id ID  (explicit cancellation only)
+run/send accept --effort highest|high|max|... and --context-window highest|1M|200K|...
 run/send accept --session-id ID and either --stdin (UTF-8) or --message.
 run waits only with a run_id. For model_ambiguous ask the user, for model_not_found check models. Timeout applies only to wait.
 On wait_timeout, wait again. On needs_input, ask the user to run approve.cmd.
@@ -17,9 +18,9 @@ For the delegation workflow read SKILL.md alongside baton.cmd.`
 
 const common=['harness','cwd']
 const session=[...common,'session-id']
-const send=[...session,'model','message','stdin']
+const send=[...session,'model','message','stdin','effort','context-window']
 const commands={
-  run:[...send,'timeout-ms'],send,models:session,history:common,
+  run:[...send,'timeout-ms'],send,models:[...session,'details'],history:common,
   wait:['run-id','timeout-ms'],open:['run-id'],cancel:['run-id']
 }
 const print=value=>console.log(JSON.stringify(value))
@@ -27,7 +28,7 @@ async function main([cmd,...args]){
   if(!cmd||['help','--help','-h'].includes(cmd))return console.log(usage)
   if(!Object.hasOwn(commands,cmd))throw Error('Unknown command. See baton.cmd --help')
   const options=Object.fromEntries(commands[cmd].map(k=>[k,{
-    type:k==='stdin'?'boolean':'string',multiple:k==='run-id'
+    type:['stdin','details'].includes(k)?'boolean':'string',multiple:k==='run-id'
   }]))
   const {values:v,tokens}=parseArgs({args,options,tokens:true})
   const seen=new Set()
@@ -43,6 +44,9 @@ async function main([cmd,...args]){
   }
   if(v.cwd||['send','run','models'].includes(cmd))input.cwd=resolve(v.cwd||'.')
   if(v.model)input.model=v.model
+  if(v.details)input.details=true
+  if(v.effort)input.effort=v.effort
+  if(v['context-window'])input.context_window=v['context-window']
   if(v['session-id'])input.session_id=v['session-id']
   const timeout=Number(v['timeout-ms']??240000)
   if(!Number.isInteger(timeout)||timeout<1||timeout>3600000)throw Error('--timeout-ms must be 1..3600000')

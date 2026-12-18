@@ -1,3 +1,4 @@
+import {observe,tokens} from './options.mjs'
 import http from 'node:http'
 import net from 'node:net'
 import fs from 'node:fs'
@@ -120,10 +121,16 @@ export class CodeBuddy {
   async session(sessionId){
     const c=await this.connect()
     const params={cwd:this.cwd,mcpServers:[]}
-    const result=sessionId?await c.rpc('session/load',{...params,sessionId}):await c.rpc('session/new',params)
+    const result=await c.rpc(sessionId?'session/load':'session/new',
+      sessionId?{...params,sessionId}:params,m=>observe(c,m))
+    c.options=result.configOptions??c.options??[]
     sessionId??=result.sessionId
     if(!sessionId)throw Error('No session id')
-    const models=(result.models?.availableModels||[]).map(x=>({id:x.modelId,name:x.name}))
+    const models=(result.models?.availableModels||[]).map(x=>({
+      id:x.modelId,name:x.name,
+      efforts:x._meta?.effortOptions?.map(e=>e.value),
+      max_input_tokens:tokens(x._meta?.maxInputTokens)??undefined
+    }))
     const current=result.models?.currentModelId
     return {...c,sessionId,models,current}
   }
