@@ -9,11 +9,43 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 
 ## 快速开始
 
-1. 准备 Windows、Codex CLI、Node.js 22.15+ 和带 Tkinter 的 Python 3.10+。两种适配器任选其一，无需创建 `runtime/` 或执行 npm install。
+1. 准备 Windows、可执行终端命令的 Codex、Node.js 22.15+ 和带 Tkinter 的 Python 3.10+。两种适配器任选其一，无需创建 `runtime/` 或执行 npm install。
 2. 打开 `AgentBaton.pyw`，在“常规与接入”选择 `node.exe`（PATH 中已有可留空），按需启用适配器并保存。
    - **WorkBuddy** 选择 `WorkBuddy.exe`，确认 CLI 配置目录并刷新状态。未登录时点“内置 CLI 登录”。若显示已登录但调用提示认证失败，请先退出内置 CLI 账号再重新登录。无需另装 CodeBuddy。
    - **CodeBuddy** 选择完整版 `bin/codebuddy` 并检查账号。路径保存在本机 `package.json`。
-3. 在要委派的项目目录中运行以下 PowerShell 命令，按实际安装位置替换路径。该命令仅为本次 Codex CLI 会话加载 MCP。
+
+## 在当前 Codex 对话中按路径委派
+
+配置好助手后，在**目标项目**的 Codex 对话里粘贴以下提示词，替换安装路径和任务即可。无需修改 Codex 全局配置、重启会话或单独安装技能。Codex 需要能读取安装目录、运行本机命令并访问目标项目。按路径读取 [SKILL.md](SKILL.md) 可以直接获得调用说明。仅提及目录名不保证客户端自动加载技能。
+
+> 请读取 `D:\Agent Baton MCP\SKILL.md`，用同目录的 baton.cmd 委派 WorkBuddy，模型指定 deepseek-v4.1-flash。在当前项目只读检查启动流程并列出依据。等待结果，遇到审批通知我，最后由你核对结论。
+
+> 请按 `D:\Agent Baton MCP\SKILL.md` 使用 CodeBuddy 的默认模型，给当前项目的路径解析函数补充边界测试。只修改测试文件，完成后由你运行测试并审核差异。
+
+### 直接使用 PowerShell
+
+在目标项目目录执行。安装目录只用于定位命令，任务默认在调用者当前目录执行。可用 `--cwd 'D:\projects\demo'` 显式指定项目。多行正文和特殊字符请用 UTF-8 标准输入。
+
+```powershell
+$baton = 'D:\Agent Baton MCP\baton.cmd'
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+'只读检查项目入口并列出文件路径' | & $baton run --harness workbuddy --model deepseek-v4.1-flash --stdin
+```
+
+`run` 先输出发送回执，再阻塞等待一次。每行是一个 JSON 值。保存回执中的 `run_id`。遇到 `wait_timeout` 时只需继续等待，不要重复发送。命令执行成功后仍应检查任务的 `state`。运行 `& $baton --help` 查看参数。
+
+| 命令 | 用法 |
+| --- | --- |
+| `send` | 同 run 的发送参数，仅返回回执。用 `--session-id` 续聊 |
+| `wait --run-id ID` | 可重复传入多个 ID，任一任务结束或需要审批时返回。默认 240 秒，可用 `--timeout-ms` 调整 |
+| `history --cwd .` | 检查当前项目最近委派，适合找回丢失的回执 |
+| `models --harness workbuddy` | 查询模型。省略会话 ID 时会创建空会话 |
+| `open --run-id ID` | 仅 CodeBuddy 支持打开官方网页 |
+| `cancel --run-id ID` | 请求取消，随后用 wait 核对终态 |
+
+## 可选：为新 Codex CLI 会话临时加载 MCP
+
+如需直接使用原生 MCP 工具，在目标项目目录中运行以下命令。它只影响新启动的 Codex CLI 进程。
 
 ```powershell
 & 'C:\path\to\Agent Baton MCP\codex-baton.cmd'
@@ -31,7 +63,8 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 
 | 路径 | 用途 |
 | --- | --- |
-| `src/` | MCP 服务、命名管道、后台宿主与 两个 CLI 适配器 |
+| `baton.cmd`、`SKILL.md` | 命令行入口和按路径委派说明 |
+| `src/` | MCP 服务、命名管道、后台宿主与两个 CLI 适配器 |
 | `test/` | 离线测试与真实委派测试 |
 | `docs/` | 使用指南、提交规范、阶段性调研和实测记录 |
 | `AgentBaton.pyw` | 图形配置与账号管理 |

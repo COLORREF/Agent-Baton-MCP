@@ -1,3 +1,4 @@
+import {spawnSync} from 'node:child_process'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -8,7 +9,7 @@ import path from 'node:path'
 test('WorkBuddy routing, configuration and authentication failures',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'baton-mock-'))
   const cli=path.join(root,'versions/5.13.1/resources/app.asar.unpacked/cli')
-  const cwd=path.join(root,'workspace')
+  const cwd=path.join(root,'测试 project')
   const exe=path.join(root,'WorkBuddy.exe')
   const configDir=path.join(root,'test account')
   for(const dir of [cwd,configDir,path.join(cli,'bin'),path.join(cli,'dist')])fs.mkdirSync(dir,{recursive:true})
@@ -74,4 +75,26 @@ http.createServer(async(req,res)=>{
   }
   assert.equal((await call('history',args)).length,3)
   assert.equal((await call('models',{cwd,session_id:'mock'})).current,'lite')
+
+  await t.test('path-based CLI from a different project',()=>{
+    function invoke(args,input){
+      const env={...process.env,BATON_NODE:process.execPath,BATON_SCRIPT:path.resolve('baton.cmd')}
+      const options={cwd,env,input,encoding:'utf8',windowsHide:true,timeout:15000}
+      const child=process.platform==='win32'
+        ?spawnSync('cmd.exe',['/d','/c','call "%BATON_SCRIPT%" '+args.join(' ')],{...options,windowsVerbatimArguments:true})
+        :spawnSync(process.execPath,[path.resolve('src/cli.mjs'),...args],options)
+      assert.equal(child.status,0,child.stderr||String(child.error))
+      return child.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
+    }
+    const message='中文 "多行"\n100% & <test> | $HOME !'
+    const [receipt,done]=invoke(['run','--harness','workbuddy','--stdin'],message)
+    assert.equal(receipt.cwd,fs.realpathSync.native(cwd))
+    assert.equal(done.summary,message)
+    assert.equal(done.run_id,receipt.run_id)
+    const [sent]=invoke(['send','--harness','codebuddy','--message','one'])
+    assert.equal(sent.model,'full')
+    assert.equal(invoke(['wait','--run-id',sent.run_id])[0].summary,'one')
+    assert.equal(invoke(['history','--cwd','.'])[0][0].run_id,sent.run_id)
+    assert.equal(invoke(['models','--harness','workbuddy'])[0].current,'lite')
+  })
 })
