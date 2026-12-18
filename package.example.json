@@ -8,6 +8,13 @@
   "baton": {
     "idleMinutes": 90,
     "approvalDialog": true,
+    "waiting": {
+      "minutes": 59,
+      "autoRenew": true,
+      "progressMinutes": 0,
+      "duringApproval": true,
+      "background": false
+    },
     "routing": {
       "priority": [],
       "autoFallback": false,

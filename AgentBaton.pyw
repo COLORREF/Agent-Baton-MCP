@@ -1,5 +1,6 @@
 """Agent Baton settings. Standard library only. Double-click on Windows."""
 import copy
+import baton_codex as codex
 import http.client
 import secrets
 import socket
@@ -740,6 +741,26 @@ class Settings(tk.Tk):
         self.dialogs = tk.BooleanVar(self)
         ttk.Checkbutton(routing, text="需要人工确认时弹窗（所有助手，关闭后使用 approve.cmd）",
                         variable=self.dialogs).pack(anchor="w", pady=8)
+        wait = ttk.Frame(self.tabs, padding=24)
+        self.tabs.add(wait, text="委派等待")
+        self.wait_fields = dict(minutes=tk.StringVar(self), progressMinutes=tk.StringVar(self),
+                                autoRenew=tk.BooleanVar(self), duringApproval=tk.BooleanVar(self),
+                                background=tk.BooleanVar(self))
+        label(wait, "MCP 委派等待模式").pack(anchor="w")
+        for title, value in [("持续等待，收到本轮结果后交给主助手评审", False), ("后台异步委派，立即返回任务编号", True)]:
+            ttk.Radiobutton(wait, text=title, value=value, variable=self.wait_fields["background"]).pack(anchor="w", pady=6)
+        for key, title, minimum in [("minutes", "单次阻塞等待（分钟，1–59）", 1),
+                                    ("progressMinutes", "定期汇报进度（分钟，0 为关闭）", 0)]:
+            row = ttk.Frame(wait)
+            row.pack(anchor="w", pady=10)
+            label(row, title).pack(side="left")
+            ttk.Spinbox(row, textvariable=self.wait_fields[key], from_=minimum, to=59, width=8).pack(side="left", padx=12)
+        for key, title in [("autoRenew", "超时后自动续等"), ("duringApproval", "本机弹窗审批期间继续等待")]:
+            ttk.Checkbutton(wait, text=title, variable=self.wait_fields[key]).pack(anchor="w", pady=8)
+        for tip in ["MCP 单次调用最长 59 分钟。到达上限或汇报进度后，需要主助手继续调用 baton_wait。",
+                    "进度来自助手事件。关闭定期汇报时，主助手无需轮询目录和历史。",
+                    "请在“常规与接入”检查 Codex 工具超时。空闲退出时间仅影响没有任务的宿主。"]:
+            label(wait, tip, True).pack(anchor="w", pady=5)
         general = ttk.Frame(self.tabs, padding=24)
         self.tabs.add(general, text="常规与接入")
         self.idle = tk.StringVar(self)
@@ -755,8 +776,13 @@ class Settings(tk.Tk):
         ttk.Entry(row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
         label(general, "选择 node.exe，留空时依次查找本地 runtime 和 PATH。环境变量 BATON_NODE 优先。", True).pack(anchor="w")
-        label(general, "复制本机 TOML 片段，不修改 Codex 的全局配置。", True).pack(anchor="w")
-        ttk.Button(general, text="复制接入配置", command=self.copy_toml).pack(anchor="w", pady=12)
+        self.registration = label(general, "", True)
+        self.registration.configure(wraplength=770, justify="left")
+        self.registration.pack(anchor="w", pady=6)
+        row = ttk.Frame(general)
+        row.pack(anchor="w")
+        for title, action in [("检测接入", self.detect), ("更新 Codex 接入", self.install), ("复制接入配置", self.copy_toml)]:
+            ttk.Button(row, text=title, command=action).pack(side="left", padx=4)
         bottom = tk.Frame(self, bg=PAPER)
         bottom.pack(fill="x", padx=22, pady=16)
         self.save_btn = ttk.Button(bottom, text="保存配置", style="Save.TButton", command=self.save)
@@ -807,6 +833,9 @@ class Settings(tk.Tk):
         self.permission.current(list(self.permissions.values()).index(mode) if mode in self.permissions.values() else 0)
         self.dialogs.set(settings.get("approvalDialog", True))
         self.idle.set(settings.get("idleMinutes", 90))
+        for key, default in dict(minutes=59, progressMinutes=0, autoRenew=True, duringApproval=True, background=False).items():
+            self.wait_fields[key].set(settings.get("waiting", {}).get(key, default))
+        self.detect()
         for page in self.pages:
             page.load(settings)
         self.raw, self.doc = raw, doc
@@ -816,6 +845,7 @@ class Settings(tk.Tk):
     def snapshot(self):
         values = [self.idle.get(), self.node_path.get(), self.order.get(),
                   self.fallback.get(), self.match.get(), self.ambiguity.get(), self.permission.get(), self.dialogs.get()]
+        values.extend(v.get() for v in self.wait_fields.values())
         for page in self.pages:
             values.extend(v.get() for v in vars(page).values() if isinstance(v, tk.Variable))
             values.extend(v.get() for v in getattr(page, "refs", {}).values())
@@ -846,6 +876,12 @@ class Settings(tk.Tk):
         if not value.isdecimal() or not 1 <= int(value) <= 525600:
             raise ValueError("空闲退出时间应为 1 至 525600 分钟的整数。")
         data["idleMinutes"] = int(value)
+        waiting = {k: v.get() for k, v in self.wait_fields.items()}
+        for key, minimum in [("minutes", 1), ("progressMinutes", 0)]:
+            if not waiting[key].isdecimal() or not minimum <= int(waiting[key]) <= 59:
+                raise ValueError("请检查委派等待时间（1–59 分钟）和汇报间隔（0–59 分钟）。")
+            waiting[key] = int(waiting[key])
+        data["waiting"] = waiting
         data["approvalDialog"] = self.dialogs.get()
         data.setdefault("codebuddy", {})["permissionMode"] = self.permissions[self.permission.get()]
         data.setdefault("routing", {}).update(
@@ -866,11 +902,50 @@ class Settings(tk.Tk):
         self.read()
         self.status.set("已保存。旧服务仍用原密码。请先处理已有任务，再重启 MCP，使用新网页地址。")
 
+    def desired(self):
+        return codex.registration(node(self.node_path.get().strip()), ROOT / "src/server.mjs")
+
+    def detect(self):
+        path = codex.config_path()
+        try:
+            _, name, item = codex.inspect(path.read_bytes() if path.exists() else b"")
+            text = f"{path}\n未注册 Agent Baton"
+            if item is not None:
+                expected = self.desired()
+                diff = [k for k in expected if item.get(k) != expected[k]]
+                state = "需要更新 " + ", ".join(diff) if diff else "参数匹配"
+                if item.get("enabled") is False:
+                    state += "（已禁用）"
+                args = item.get("args") or []
+                text = (f"{name} · {state} · tool_timeout_sec = {item.get('tool_timeout_sec', '未设置')}（建议 3600）\n"
+                        f"Node.js  {item.get('command', '未指定')}\n入口  {args[0] if args else '未指定'}"
+                        + ("  --long-wait" if "--long-wait" in args else ""))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            text = f"检测失败，{exc}"
+        self.registration.configure(text=text)
+
+    def install(self):
+        if self.busy or self.snapshot() != self.baseline:
+            raise ValueError("请先保存本地配置并等待当前操作结束。")
+        path = codex.config_path()
+        old = path.read_bytes() if path.exists() else None
+        fields = self.desired()
+        _, name, current = codex.inspect(old or b"")
+        if current and (current.get("env") or {}).get("BATON_CONFIG"):
+            raise ValueError("已有 BATON_CONFIG 自定义路径，请手动核对接入配置。")
+        payload = codex.patch(old or b"", fields)
+        prompt = (f"将更新 {path} 中的 {name}，替换启动命令、参数和工具超时。\n"
+                  f"{codex.snippet(name, fields)}\n已有配置会备份到 config.toml.agent-baton.bak。继续吗？")
+        if messagebox.askyesno("更新 Codex 接入", prompt, parent=self):
+            codex.install(path, old, payload)
+            self.detect()
+            self.status.set("接入已更新。请先处理已有任务，再重启 Codex。")
+
     def copy_toml(self):
-        exe, server = node(self.node_path.get().strip()), str(ROOT / "src/server.mjs")
-        quote = lambda p: json.dumps(p, ensure_ascii=False)
+        path = codex.config_path()
+        name = codex.inspect(path.read_bytes())[1] if path.exists() and codex.tomllib else "agent_baton"
         self.clipboard_clear()
-        self.clipboard_append(f"[mcp_servers.agent_baton]\ncommand = {quote(exe)}\nargs = [{quote(server)}, '--long-wait']\ntool_timeout_sec = 3600\n")
+        self.clipboard_append(codex.snippet(name, self.desired()))
         self.status.set("已复制 Codex 配置。")
 
     def stop(self):

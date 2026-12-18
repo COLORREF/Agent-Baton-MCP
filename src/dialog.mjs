@@ -40,6 +40,13 @@ Add-Choice '改用命令行' 'Cancel'
 $form.Controls.Add($view)
 $form.Controls.Add($bar)
 $form.ActiveControl=$view
+$form.Add_Shown({
+  if ($form.Visible -and [Windows.Forms.SystemInformation]::UserInteractive -and
+      [Windows.Forms.SystemInformation]::VirtualScreen.IntersectsWith($form.Bounds)) {
+    [Console]::WriteLine('visible')
+    [Console]::Out.Flush()
+  } else { $form.Close() }
+})
 $answer=$form.ShowDialog()
 $form.Dispose()
 [Console]::WriteLine($answer.ToString())
@@ -51,11 +58,16 @@ export function askOnce(detail,signal){
     const p=spawn(exe,['-NoProfile','-NonInteractive','-STA','-WindowStyle','Hidden','-Command',script],
       {windowsHide:true,stdio:['pipe','pipe','ignore'],signal})
     let answer=''
-    p.stdout.on('data',chunk=>{answer+=chunk})
-    p.on('error',()=>resolve(null))
+    const startup=setTimeout(()=>{p.kill();resolve(null)},15000)
+    p.stdout.on('data',chunk=>{
+      answer+=chunk
+      if(answer.startsWith('visible\n')||answer.startsWith('visible\r\n'))clearTimeout(startup)
+    })
+    p.on('error',()=>{clearTimeout(startup);resolve(null)})
     p.on('close',code=>{
-      if(code===0&&answer.trim()==='Yes')resolve(true)
-      else if(code===0&&answer.trim()==='No')resolve(false)
+      clearTimeout(startup)
+      if(code===0&&/^visible\r?\nYes$/.test(answer.trim()))resolve(true)
+      else if(code===0&&/^visible\r?\nNo$/.test(answer.trim()))resolve(false)
       else resolve(null)
     })
     p.stdin.on('error',()=>resolve(null))

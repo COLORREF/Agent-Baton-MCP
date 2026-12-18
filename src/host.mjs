@@ -79,7 +79,7 @@ function get(id){
   if(!run)throw Error('Unknown run_id')
   return run
 }
-function wait(ids,ms,signal){
+function wait(ids,ms,signal,progress){
   if(!Array.isArray(ids)||!ids.length||ids.length>100)throw Error('Invalid run_ids')
   const list=ids.map(get)
   return new Promise(resolve=>{
@@ -91,10 +91,13 @@ function wait(ids,ms,signal){
     }
     const abort=()=>finish({state:'detached'})
     const inspect=()=>{
-      const run=list.find(r=>r.state!=='running'&&r.approval_ui!=='dialog')
+      const run=list.find(r=>r.state!=='running'&&!waitingForDialog(r))
       if(run)finish(run)
     }
-    const timer=setTimeout(()=>finish({state:'wait_timeout',run_ids:ids}),Math.min(3600000,Math.max(1,Number(ms)||240000)))
+    const timer=setTimeout(()=>finish({state:'wait_timeout',run_ids:ids,
+      progress:progress?list.map(r=>({run_id:r.run_id,phase:r.approval_ui==='dialog'?'awaiting_dialog':'running',
+        tools_started:active.get(r.run_id)?.tools||0,pending_count:r.pending_count||0})):undefined
+    }),Math.min(3600000,Math.max(1,Number(ms)||240000)))
     signal.addEventListener('abort',abort,{once:true})
     events.on('change',inspect)
     signal.aborted?abort():inspect()
@@ -109,7 +112,7 @@ async function execute(run,conn,message,app,shouldOpen){
   }
   const failed=new Set(),files=new Set()
   const {sessionId}=conn
-  const task={conn,pending:[],manual:process.platform!=='win32'||settings.approvalDialog===false}
+  const task={conn,tools:0,pending:[],manual:process.platform!=='win32'||settings.approvalDialog===false}
   active.set(run.run_id,task)
   try{
     const result=await conn.rpc('session/prompt',{sessionId,prompt:[{type:'text',text:message}]},async (m,control)=>{
@@ -126,6 +129,7 @@ async function execute(run,conn,message,app,shouldOpen){
         return
       }
       const u=m.params?.update
+      if(u?.sessionUpdate==='tool_call')task.tools++
       if(u?.sessionUpdate==='agent_message_chunk'&&u.content?.type==='text')text=(text+u.content.text).slice(-4000)
       if(u?.status==='failed')failed.add(u.toolCallId)
       if(u?.sessionUpdate==='tool_call'||u?.sessionUpdate==='tool_call_update'){
@@ -192,11 +196,12 @@ async function dispatch(name,a,signal){
         return {...run,next:'仅确认已受理。立即调用 baton_wait 等待此 run_id，超时继续等待。遇到 needs_input 立即告知用户。'}
       }catch(e){busy.delete(lock);throw e}
     }
-    case 'wait':return wait(a.run_ids,a.timeout_ms,signal)
+    case 'wait':return wait(a.run_ids,a.timeout_ms,signal,a.progress)
     case 'history':{
       const cwd=a.cwd&&fs.existsSync(a.cwd)?fs.realpathSync.native(a.cwd):a.cwd
       return [...runs.values()].filter(x=>(!cwd||x.cwd===cwd)&&(!a.harness||x.harness===a.harness))
-        .slice(-20).reverse().map(({summary,...x})=>x)
+        .slice(-20).reverse().map(({summary,...x})=>waitingForDialog(x)
+          ?{...x,state:'awaiting_dialog',action:'本机弹窗由用户处理。保持 baton_wait，勿结束对话。'}:x)
     }
     case 'open':{
       checkSettings()
@@ -242,6 +247,9 @@ async function dispatch(name,a,signal){
   }
 }
 
+function waitingForDialog(run){
+  return run.approval_ui==='dialog'&&settings.waiting?.duringApproval!==false
+}
 let last=Date.now(),calls=0
 const server=net.createServer(socket=>{
   socket.on('error',()=>{})

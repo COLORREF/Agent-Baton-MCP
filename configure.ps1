@@ -36,6 +36,6 @@ if ($node.Contains("'") -or $server.Contains("'")) {throw "TOML path contains qu
 @"
 [mcp_servers.agent_baton]
 command = '$node'
-args = ['$server', '--long-wait']
+args = ['$server']
 tool_timeout_sec = 3600
 "@

@@ -4,7 +4,7 @@
 
 在 Windows 双击同目录的 **AgentBaton.pyw**，或执行 `python AgentBaton.pyw`。需要带 Tkinter 的 Python 3.10+，无需 pip 安装。首次打开会从 package.example.json 创建缺失的 package.json。窗口固定编辑同目录 package.json，保留其他字段。自定义 BATON_CONFIG 路径不受此窗口管理。
 
-1. 在“常规与接入”里可停止旧配置的空闲服务、选择 node.exe、复制 Codex TOML。不会写入全局配置。
+1. 在“常规与接入”里可停止旧配置的空闲服务、选择 node.exe、检测和复制 Codex TOML。仅在点击“更新 Codex 接入”并确认后写入用户配置。
 2. 在“CodeBuddy Code”勾选启用，选择完整包的 bin/codebuddy。已启用时打开窗口自动检测账号，显示登录状态和昵称。选择中国站或国际站后点击“登录”，通过默认浏览器授权，无需打开终端或信任目录。已有登录不会重复授权。账号操作通过临时本机服务完成，不提交对话。授权成功后自动获取模型，模型查询使用 ACP 的 --no-session-persistence 参数。取消等待不会撤销已完成的授权。
 3. 可选填默认模型、切换控制台和网页开关、选择网页密码来源。“固定密码（JSON）”将网页密码明文写入 package.json 的 baton.codebuddy.password，界面默认遮挡，可点击显示。使用独立随机密码，请勿提交或分享带密码的文件。pack.ps1 将分发包中的该字段置空。选择“密码文件”时只保存路径，新建文件会立即在个人目录 .agent-baton 写入明文，取消编辑不会删除该文件。使用环境变量时仅填变量名。
 4. 保存后重启 MCP。检测到外部编辑会拒绝覆盖。窗口无需调用任何批处理或 PowerShell 辅助脚本，停止服务使用项目内置 IPC 客户端。
@@ -35,6 +35,22 @@
 ```
 
 MCP 默认在发送后等待本轮结果。仅在返回 `wait_timeout` 或显式后台派发后，用原运行 ID 调用 `baton_wait` 续等。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。续聊省略 harness 时按该目录下最近一次对应会话选择。
+
+## 委派等待与 Codex 接入
+
+“委派等待”对应 `baton.waiting`，保存后重启 MCP。以下策略适用于 MCP，命令行仍区分 run、send 和 wait。
+
+| 设置 | 默认值 | 效果 |
+|---|---|---|
+| background | false | 默认前台等待，开启后只返回回执。调用时可显式覆盖 |
+| minutes | 59 | 每段阻塞等待 1–59 分钟 |
+| autoRenew | true | 短段超时在同一次工具调用内续等。关闭时，段超时提示主助手报告未完成并等待指示 |
+| progressMinutes | 0 | 默认不轮询。设为 1–59 后按间隔返回运行阶段、工具启动次数和待审批数，主助手可汇报后续等 |
+| duringApproval | true | 弹窗期间保持等待，历史显示 awaiting_dialog。关闭后弹窗出现即返回 needs_input |
+
+单次 MCP 调用上限为 59 分钟，包含派发准备时间。显式 timeout_ms 可缩短调用。达到调用边界或汇报间隔后，开启续等时主助手应立即用原 run_ids 再调用 baton_wait。MCP 无法在客户端已结束对话后自行恢复。弹窗启动后 15 秒内未报告可见时，回退到命令行审批。
+
+接入检测读取 CODEX_HOME 下的 config.toml，默认路径为 ~/.codex/config.toml。它核对磁盘注册参数，无法确认已运行进程是否重新加载。自动检测和更新需要 Python 3.11+。更新会沿用已注册的 agent-baton 或 agent_baton，替换 command、args 和 tool_timeout_sec，保留 enabled、cwd 和其他配置。两个名称同时存在时请先手动合并。已有文件在同目录备份为 config.toml.agent-baton.bak，备份也请按敏感文件保管。自定义启动参数请先核对后再确认。
 
 ## 委派设置
 
@@ -72,7 +88,7 @@ MCP 默认在发送后等待本轮结果。仅在返回 `wait_timeout` 或显式
    > 通过 agent_baton 的 baton_send 让 CodeBuddy 在当前项目绝对目录中只读分析目录结构，禁止修改和执行命令。用 baton_wait 阻塞等待，有审批时通知我，完成后总结。
 
 3. 仅 CodeBuddy 完整版的新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页，不同步至 WorkBuddy 桌面端。
-4. Codex 桌面或其他 stdio 客户端可运行 `.\configure.ps1` 查看本机 TOML，按需放入受信任项目的 .codex/config.toml 或在客户端设置中添加。command 指向绝对路径 node.exe。args 包含 src/server.mjs 的绝对路径和 `--long-wait`，配套设置 `tool_timeout_sec = 3600`，每次最多等待 59 分钟。未传该启动参数时按短超时客户端处理，每次最多等待 50 秒。已有 Codex 会话不会自动加载新配置。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
+4. 也可运行 `.\configure.ps1` 查看本机 TOML。command 指向 node.exe，args 包含 src/server.mjs 的绝对路径。新版无需 `--long-wait`，请设置 `tool_timeout_sec = 3600` 并重启 Codex，避免客户端提前中断。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
 
 ## 运行时与登录
 
