@@ -117,19 +117,14 @@ export class CodeBuddy {
     await rpc('initialize',{protocolVersion:1,clientInfo:{name:'agent-baton',version:'0.1.0'},clientCapabilities:{}})
     return {rpc,control}
   }
-  async session(sessionId,model){
+  async session(sessionId){
     const c=await this.connect()
     const params={cwd:this.cwd,mcpServers:[]}
     const result=sessionId?await c.rpc('session/load',{...params,sessionId}):await c.rpc('session/new',params)
     sessionId??=result.sessionId
     if(!sessionId)throw Error('No session id')
     const models=(result.models?.availableModels||[]).map(x=>({id:x.modelId,name:x.name}))
-    let current=result.models?.currentModelId
-    if(model&&model!==current){
-      if(!models.some(x=>x.id===model))throw Error('未知或不可用的模型，请先调用 baton_models 查询。')
-      await c.rpc('session/set_model',{sessionId,modelId:model})
-      current=model
-    }
+    const current=result.models?.currentModelId
     return {...c,sessionId,models,current}
   }
   stop(){this.child?.kill()}

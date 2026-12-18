@@ -8,13 +8,8 @@ export const root=fileURLToPath(new URL('../',import.meta.url))
 const file=path.resolve(process.env.BATON_CONFIG||path.join(root,'package.json'))
 const raw=fs.existsSync(file)?fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''):'{}'
 const parsed=JSON.parse(raw)
-const settings=parsed.baton??parsed
+export const settings=parsed.baton??parsed
 export const workbuddy=settings.workbuddy||{}
-export function selectHarness(name){
-  name??=cfg.enabled?'codebuddy':workbuddy.enabled?'workbuddy':'codebuddy'
-  if(!['codebuddy','workbuddy'].includes(name))throw Error('Unknown harness')
-  return name
-}
 export const cfg=settings.codebuddy||{}
 if(cfg.passwordFile)cfg.passwordFile=path.resolve(path.dirname(file),cfg.passwordFile)
 export const entry=path.resolve(path.dirname(file),cfg.entry||'runtime/codebuddy/bin/codebuddy')
@@ -33,5 +28,6 @@ if(key.length!==32)throw Error('Invalid IPC key')
 export const sign=s=>crypto.createHmac('sha256',key).update(s).digest('hex')
 export const nonce=()=>crypto.randomBytes(32).toString('hex')
 export function check(){
-  if(!cfg.enabled||!fs.existsSync(entry))throw Error('请在 package.json 的 baton.codebuddy 中启用适配器并指定完整版 bin/codebuddy 文件。')
+  if(!cfg.enabled)throw Error('CodeBuddy 未启用。请在 AgentBaton.pyw 中启用并保存，重启 MCP。')
+  if(!fs.existsSync(entry))throw Error('请在 AgentBaton.pyw 中指定 CodeBuddy 完整版 bin/codebuddy 文件。')
 }

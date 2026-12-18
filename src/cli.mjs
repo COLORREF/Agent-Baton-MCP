@@ -11,7 +11,7 @@ const usage=`Agent Baton | run from the target project, no Codex registration re
   baton.cmd open --run-id ID    (CodeBuddy only)
   baton.cmd cancel --run-id ID  (explicit cancellation only)
 run/send accept --session-id ID and either --stdin (UTF-8) or --message.
-run prints the send receipt, then one wait result. Timeout applies only to wait.
+run waits only with a run_id. For model_ambiguous ask the user, for model_not_found check models. Timeout applies only to wait.
 On wait_timeout, wait again. On needs_input, ask the user to run approve.cmd.
 For the delegation workflow read SKILL.md alongside baton.cmd.`
 
@@ -61,7 +61,7 @@ async function main([cmd,...args]){
   const {call}=await import('./client.mjs')
   const result=await call(cmd==='run'?'send':cmd,input)
   print(result)
-  if(cmd==='run')print(await call('wait',{run_ids:[result.run_id],timeout_ms:timeout}))
+  if(cmd==='run'&&result.run_id)print(await call('wait',{run_ids:[result.run_id],timeout_ms:timeout}))
 }
 main(process.argv.slice(2)).catch(error=>{
   console.error(JSON.stringify({error:error.message}))

@@ -7,6 +7,12 @@
   "scripts": { "start": "node src/server.mjs" },
   "baton": {
     "idleMinutes": 90,
+    "routing": {
+      "priority": [],
+      "autoFallback": false,
+      "modelMatch": "smart",
+      "ambiguousModel": "ask"
+    },
     "workbuddy": {
       "enabled": false,
       "exe": "",

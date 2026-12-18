@@ -5,7 +5,8 @@ import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {CodeBuddy} from './codebuddy.mjs'
-import {pipe,dir,idle,sign,nonce,check,selectHarness} from './config.mjs'
+import {pipe,dir,idle,sign,nonce,check,settings} from './config.mjs'
+import {routes,prepare} from './routing.mjs'
 import {WorkBuddy} from './workbuddy.mjs'
 
 const key=(harness,id)=>JSON.stringify([harness,id])
@@ -110,20 +111,24 @@ async function dispatch(name,a,signal){
       if(!fs.statSync(cwd).isDirectory())throw Error('Not a directory')
       if(a.session_id!==undefined && (typeof a.session_id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(a.session_id)))throw Error('Invalid session id')
       const previous=a.session_id&&[...runs.values()].reverse().find(r=>r.session_id===a.session_id&&r.cwd===cwd)
-      const harness=selectHarness(a.harness??previous?.harness)
-      const lock=key(harness,a.session_id)
+      if(a.model!==undefined&&(typeof a.model!=='string'||!a.model.trim()))throw Error('Invalid model')
+      const order=routes(a,settings,previous?.harness)
+      const lock=key(order[0],a.session_id)
       if(a.session_id && busy.has(lock))throw Error('Session busy')
       if(a.session_id)busy.add(lock)
       try{
-        const app=await project(cwd,harness)
+        const selected=await prepare(order,h=>project(cwd,h),{
+          session_id:a.session_id,model:a.model?.trim(),list:name==='models'
+        },settings.routing,signal)
+        signal.throwIfAborted()
+        if(selected.issue){busy.delete(lock);return selected.issue}
+        const {harness,app,conn,skipped}=selected
         const cfg=app.options
-        const model=name==='models'?undefined:a.model||(!a.session_id&&cfg.defaultModel)
-        const conn=await app.session(a.session_id,model)
         if(name==='models'){
           busy.delete(lock)
-          return {harness,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,models:conn.models}
+          return {harness,skipped,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,models:conn.models}
         }
-        const run={harness,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:harness==='codebuddy'?app.url:undefined}
+        const run={harness,skipped,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,web_url:harness==='codebuddy'?app.url:undefined}
         runs.set(run.run_id,run)
         update(run,'running')
         busy.add(key(harness,conn.sessionId))

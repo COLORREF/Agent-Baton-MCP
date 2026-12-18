@@ -696,6 +696,30 @@ class Settings(tk.Tk):
         self.pages = [cls(self) for cls in ADAPTERS]
         for page in self.pages:
             self.tabs.add(page, text=page.title)
+        routing = ttk.Frame(self.tabs, padding=24)
+        self.tabs.add(routing, text="委派设置")
+        self.orders = {
+            "自动（优先已启用的 CodeBuddy）": [],
+            "WorkBuddy → CodeBuddy": ["workbuddy", "codebuddy"],
+            "CodeBuddy → WorkBuddy": ["codebuddy", "workbuddy"],
+        }
+        label(routing, "默认 CLI 与调用顺序").pack(anchor="w")
+        self.order = ttk.Combobox(routing, values=list(self.orders), state="readonly", width=42)
+        self.order.pack(anchor="w", pady=8)
+        self.fallback = tk.BooleanVar(self)
+        ttk.Checkbutton(routing, text="默认 CLI 不可用或没有匹配模型时，自动尝试下一项",
+                        variable=self.fallback).pack(anchor="w", pady=6)
+        label(routing, "仅限未指定助手的新任务。顺延可能使用另一账号及额度。已发送的任务不会重发。", True).pack(anchor="w")
+        ttk.Separator(routing).pack(fill="x", pady=18)
+        label(routing, "模型匹配方式").pack(anchor="w")
+        self.match = ttk.Combobox(routing, state="readonly", width=42,
+                                  values=("智能匹配（ID、名称、关键词）", "仅接受完整模型 ID"))
+        self.match.pack(anchor="w", pady=8)
+        label(routing, "匹配到多个模型时").pack(anchor="w")
+        self.ambiguity = ttk.Combobox(routing, state="readonly", width=42,
+                                      values=("询问用户", "优先匹配的默认模型，否则询问"))
+        self.ambiguity.pack(anchor="w", pady=8)
+        label(routing, "未指定模型时沿用对应助手的默认设置。续聊保留原助手和会话模型。", True).pack(anchor="w")
         general = ttk.Frame(self.tabs, padding=24)
         self.tabs.add(general, text="常规与接入")
         self.idle = tk.StringVar(self)
@@ -752,6 +776,13 @@ class Settings(tk.Tk):
         doc = json.loads(raw.decode("utf-8-sig"))
         settings = doc.get("baton", {})
         self.node_path.set(settings.get("nodePath", ""))
+        policy = settings.get("routing", {})
+        priority = policy.get("priority", [])
+        first = priority[0] if priority else None
+        self.order.current({None: 0, "workbuddy": 1, "codebuddy": 2}[first])
+        self.fallback.set(policy.get("autoFallback", False))
+        self.match.current(int(policy.get("modelMatch") == "exact"))
+        self.ambiguity.current(int(policy.get("ambiguousModel") == "prefer_default"))
         self.idle.set(settings.get("idleMinutes", 90))
         for page in self.pages:
             page.load(settings)
@@ -760,7 +791,8 @@ class Settings(tk.Tk):
         self.baseline = self.snapshot()
 
     def snapshot(self):
-        values = [self.idle.get(), self.node_path.get()]
+        values = [self.idle.get(), self.node_path.get(), self.order.get(),
+                  self.fallback.get(), self.match.get(), self.ambiguity.get()]
         for page in self.pages:
             values.extend(v.get() for v in vars(page).values() if isinstance(v, tk.Variable))
             values.extend(v.get() for v in getattr(page, "refs", {}).values())
@@ -791,6 +823,10 @@ class Settings(tk.Tk):
         if not value.isdecimal() or not 1 <= int(value) <= 525600:
             raise ValueError("空闲退出时间应为 1 至 525600 分钟的整数。")
         data["idleMinutes"] = int(value)
+        data.setdefault("routing", {}).update(
+            priority=self.orders[self.order.get()], autoFallback=self.fallback.get(),
+            modelMatch=("smart", "exact")[self.match.current()],
+            ambiguousModel=("ask", "prefer_default")[self.ambiguity.current()])
         selected = self.node_path.get().strip()
         if selected:
             path = Path(selected)

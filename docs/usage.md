@@ -34,9 +34,26 @@
 }
 ```
 
-拿到 run_id 后调用 `baton_wait`。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。没有指定 harness 的新任务优先使用已启用的 CodeBuddy，仅启用 WorkBuddy 时自动使用它。已有委派续聊省略 harness 时按该目录下最近一次对应会话选择。认证失败不会切换到另一账号或自动重发。
+拿到 run_id 后调用 `baton_wait`。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。续聊省略 harness 时按该目录下最近一次对应会话选择。
 
-如果启动时报告未登录，先在配置页登录。若已登录但实际调用返回认证错误，工具会提示重新授权，运行中的错误由 `baton_wait` 返回 `interrupted` 和 error。先处理其他活动任务，再退出内置 CLI 并重新登录。确认历史后再决定是否重发。
+## 委派设置
+
+图形界面的“委派设置”对应本机 package.json 的 `baton.routing`。命令行和 MCP 共用这些规则。
+
+| 字段 | 取值和行为 |
+| --- | --- |
+| `priority` | 默认 `[]` 按已启用的 CodeBuddy、WorkBuddy 排列。指定 `["workbuddy","codebuddy"]` 时，首项就是默认 CLI，即使它已禁用也遵循顺延开关 |
+| `autoFallback` | 默认 `false`。开启后，无指定助手且无会话 ID 时，发送前的启动、账号检查或模型选择失败可尝试下一项。模型查询也遵循助手顺序。切换可能使用不同的账号、额度与本地配置 |
+| `modelMatch` | 默认 `smart`，依次匹配完整 ID、完整显示名称、规范化名称或 ID、关键词。空格分隔的关键词须在同一名称或 ID 内全部命中。`exact` 仅接受完整 ID |
+| `ambiguousModel` | 默认 `ask`。`prefer_default` 只在候选包含默认 ID 时选用，否则询问。续聊以当前会话模型为准 |
+
+显式指定助手时，不可用就报告原因。已有会话不跨助手顺延，已发出的请求不因超时、审批、认证错误或其他故障重发。若全部 CLI 禁用，请在配置工具中启用并保存，重启 MCP。
+
+模型匹配在各助手内部进行。配置中保存的默认模型使用精确 ID。新任务未指定模型时优先使用配置值，否则使用原生模型。比如输入 `deepseek` 可能同时命中官方和自定义模型，输入 `deepseek flash max` 可缩小候选范围。歧义不会触发顺延。
+
+- 返回 `model_ambiguous` 时，向用户列出 candidates。确认后使用返回的 harness 和选定模型 ID 再调用 send。
+- 返回 `model_not_found` 时，查看 requested_model、available_count 和 skipped，按需查询模型。不要自动降级。
+- 以上状态没有 run_id，不调用 wait。为获取模型列表，ACP 可能创建空会话，未提交任务正文。成功回执的 skipped 记录顺延原因。
 
 ## 本机使用
 

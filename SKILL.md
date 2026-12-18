@@ -9,7 +9,7 @@ description: 用户明确要求通过 Agent Baton、baton.cmd 或其安装路径
 
 ## 发送并等待
 
-在 PowerShell 中将示例路径、助手、模型和正文换成用户指定的值。未指定模型时省略 `--model`。未指定助手时默认优先 CodeBuddy，仅启用 WorkBuddy 时自动选择它。正文用 UTF-8 标准输入，避免批处理解释特殊字符。按用户授权描述任务范围、约束和验收要求。
+在 PowerShell 中将示例路径、助手、模型和正文换成用户指定的值。用户指定助手时必须传入对应的 `--harness`，不支持的助手请说明原因，不自行替换。用户只说模型系列时按原词传入，例如 `--model deepseek`，不要猜具体版本。未指定助手或模型时分别省略对应参数，交给本机委派设置选择。正文用 UTF-8 标准输入，避免批处理解释特殊字符。按用户授权描述任务范围、约束和验收要求。
 
 ```powershell
 $baton = 'D:\Agent Baton MCP\baton.cmd'
@@ -19,9 +19,14 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 '@ | & $baton run --harness workbuddy --model deepseek-v4.1-flash --stdin
 ```
 
-`run` 输出两行 JSON，先是回执（保留 run_id、session_id、cwd、harness），再是一次阻塞等待的结果。默认等待 240 秒。给终端命令留足启动和等待时间。若终端限制较短，用 `--timeout-ms 40000` 缩短单次等待。终端返回后台进程句柄时继续等待该进程，不要再次发送。
+成功发出后，`run` 输出两行 JSON，先是回执（保留 run_id、session_id、cwd、harness），再是一次阻塞等待的结果。默认等待 240 秒。给终端命令留足启动和等待时间。若终端限制较短，用 `--timeout-ms 40000` 缩短单次等待。终端返回后台进程句柄时继续等待该进程，不要再次发送。
 
 ## 处理结果
+
+仅有 run_id 时才等待。若回执有 skipped，说明前面的助手在发送前被跳过，向用户说明实际助手与模型。
+
+- `model_ambiguous` 尚未发送。列出 candidates 中的完整 ID、名称及默认项，询问用户。确认后使用返回的 harness 和选定的完整模型 ID 发送一次，续聊保留原 session_id。
+- `model_not_found` 尚未发送。说明请求的模型、检查过的助手及可用数量，询问是否查看模型列表或更换模型。不要擅自省略模型或改用另一助手。
 
 - `wait_timeout` 只代表本次等待到期。用同一 ID 执行 `& $baton wait --run-id $id`，不要轮询 history。
 - `needs_input` 时告知用户在安装目录亲自运行 `approve.cmd <run_id>`。不要代为审批。处理后继续 wait。

@@ -14,6 +14,16 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
    - **WorkBuddy** 选择 `WorkBuddy.exe`，确认 CLI 配置目录并刷新状态。未登录时点“内置 CLI 登录”。若显示已登录但调用提示认证失败，请先退出内置 CLI 账号再重新登录。无需另装 CodeBuddy。
    - **CodeBuddy** 选择完整版 `bin/codebuddy` 并检查账号。路径保存在本机 `package.json`。
 
+## 默认助手和模型选择
+
+在 `AgentBaton.pyw → 委派设置` 中选择默认 CLI 与顺序。自动模式沿用旧配置，优先选择已启用的 CodeBuddy，其次是 WorkBuddy。也可以固定其中一个为首选。修改前请停止空闲宿主，保存后重启 MCP。
+
+- **自动顺延默认关闭。** 打开后，未指定助手的新任务可以在发送前跳过未启用、启动失败、未登录或没有目标模型的助手。下一项可能使用其他账号及额度。显式指定助手、续聊或已经发送的请求均不会自动切换。
+- **智能匹配默认开启。** 优先完整模型 ID，其次显示名称、忽略大小写与常见分隔符的匹配、关键词匹配。可切换为仅接受完整 ID。未指定模型时使用该助手的默认设置。
+- **多个候选默认询问。** 也可选择“优先匹配的默认模型，否则询问”。没有匹配时报告原因，不擅自改用其他模型。
+
+例如“请用 CodeBuddy 的 DeepSeek 检查项目”会限定 CodeBuddy。若有多个 DeepSeek 模型，Codex 应列出候选供你选择。只说“用 DeepSeek 检查项目”则按上述 CLI 设置选择。参见[返回状态与配置字段](docs/usage.md#委派设置)。
+
 ## 在当前 Codex 对话中按路径委派
 
 配置好助手后，在**目标项目**的 Codex 对话里粘贴以下提示词，替换安装路径和任务即可。无需修改 Codex 全局配置、重启会话或单独安装技能。Codex 需要能读取安装目录、运行本机命令并访问目标项目。按路径读取 [SKILL.md](SKILL.md) 可以直接获得调用说明。仅提及目录名不保证客户端自动加载技能。
@@ -32,7 +42,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 '只读检查项目入口并列出文件路径' | & $baton run --harness workbuddy --model deepseek-v4.1-flash --stdin
 ```
 
-`run` 先输出发送回执，再阻塞等待一次。每行是一个 JSON 值。保存回执中的 `run_id`。遇到 `wait_timeout` 时只需继续等待，不要重复发送。命令执行成功后仍应检查任务的 `state`。运行 `& $baton --help` 查看参数。
+`run` 取得 run_id 后输出回执并阻塞等待一次。若只返回 model_ambiguous 或 model_not_found，则尚未发送任务。每行是一个 JSON 值。保存回执中的 `run_id`。遇到 `wait_timeout` 时只需继续等待，不要重复发送。命令执行成功后仍应检查任务的 `state`。运行 `& $baton --help` 查看参数。
 
 | 命令 | 用法 |
 | --- | --- |
@@ -55,7 +65,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 > 用 baton_send 指定 harness 为 workbuddy，让 WorkBuddy 只读分析当前项目的目录结构，用 baton_wait 等待结果。需要审批时通知我，最后核对并总结。
 
-两者都启用时，新会话默认使用 CodeBuddy。仅启用 WorkBuddy 时可省略 `harness`。后台宿主独立执行任务，等待超时后可继续等待。子 Agent 能直接修改真实项目文件，请只委派可信目录。需要审批时，请本人在安装目录运行 `approve.cmd <run_id>` 核对操作。每轮结束后仍需检查改动和测试结果。
+后台宿主独立执行任务，等待超时后可继续等待。子 Agent 能直接修改真实项目文件，请只委派可信目录。需要审批时，请本人在安装目录运行 `approve.cmd <run_id>` 核对操作。每轮结束后仍需检查改动和测试结果。
 
 更多用法见[使用指南](docs/usage.md)，包括六个 MCP 工具、模型与密码设置、桌面接入、取消和打包。架构参考 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 的独立宿主与 send/wait 机制。
 
@@ -73,6 +83,6 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/offline.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/offline.mjs`、`test/routing.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
 本项目采用 [MIT 许可证](LICENSE)。

@@ -37,7 +37,7 @@ http.createServer(async(req,res)=>{
     res.write(JSON.stringify({method:'session/update',params:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:reply}}}})+'\n')
     return send({id,result:{stopReason:'end_turn'}})
   }
-  send({id,result:{sessionId:params.sessionId||'mock',models:{currentModelId:lite?'lite':'full',availableModels:[{modelId:'other'}]}}})
+  send({id,result:{sessionId:params.sessionId||'mock',models:{currentModelId:lite?'lite':'full',availableModels:[{modelId:'other'},{modelId:'ds-pro'},{modelId:'ds-fast'}]}}})
 }).listen(Number(process.argv[process.argv.indexOf('--port')+1]),'127.0.0.1')
 `)
   process.env.BATON_CONFIG=path.join(root,'config.json')
@@ -87,6 +87,13 @@ http.createServer(async(req,res)=>{
       return child.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
     }
     const message='中文 "多行"\n100% & <test> | $HOME !'
+    for(const [query,state] of [['ds','model_ambiguous'],['absent','model_not_found']]){
+      const lines=invoke(['run','--harness','workbuddy','--model',query,'--stdin'],message)
+      assert.equal(lines.length,1)
+      assert.equal(lines[0].state,state)
+      assert.equal(lines[0].run_id,undefined)
+    }
+    assert.equal(invoke(['history','--cwd','.'])[0].length,3)
     const [receipt,done]=invoke(['run','--harness','workbuddy','--stdin'],message)
     assert.equal(receipt.cwd,fs.realpathSync.native(cwd))
     assert.equal(done.summary,message)
