@@ -79,17 +79,29 @@ http.createServer(async(req,res)=>{
     fs.rmSync(cwd,{recursive:true,force:true,maxRetries:4})
   })
   await t.test('MCP send blocks, times out, resumes and supports explicit background delivery',async()=>{
-    const child=spawn(process.execPath,['src/server.mjs','--long-wait'],{windowsHide:true})
+    const child=spawn(process.execPath,['src/server.mjs'],{windowsHide:true})
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]()
     let id=0
-    async function tool(name,args){
-      const params={name:'baton_'+name,arguments:args}
-      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params})+'\n')
+    async function rpc(method,params={}){
+      child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:++id,method,params})+'\n')
       const {result}=JSON.parse((await lines.next()).value)
+      return result
+    }
+    async function tool(name,args){
+      const result=await rpc('tools/call',{name:'baton_'+name,arguments:args})
       assert.ok(!result.isError,result.content[0].text)
       return JSON.parse(result.content[0].text)
     }
     try{
+      const {instructions}=await rpc('initialize',{protocolVersion:'2025-06-18'})
+      const {tools}=await rpc('tools/list')
+      assert.match(instructions,/"yield_time_ms":3540000/)
+      for(const name of ['baton_send','baton_wait']){
+        const tool=tools.find(t=>t.name===name)
+        assert.match(tool.description,/"yield_time_ms":3540000/)
+        assert.match(tool.description,/same cell_id/)
+        assert.ok(!('yield_time_ms' in tool.inputSchema.properties))
+      }
       const request={cwd,message:'delay'}
       const first=await tool('send',request)
       assert.equal(first.state,'turn_ended')

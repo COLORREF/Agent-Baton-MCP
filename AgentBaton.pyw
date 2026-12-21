@@ -744,21 +744,28 @@ class Settings(tk.Tk):
         wait = ttk.Frame(self.tabs, padding=24)
         self.tabs.add(wait, text="委派等待")
         self.wait_fields = dict(minutes=tk.StringVar(self), progressMinutes=tk.StringVar(self),
-                                autoRenew=tk.BooleanVar(self), duringApproval=tk.BooleanVar(self),
-                                background=tk.BooleanVar(self))
+                                autoRenew=tk.BooleanVar(self), duringApproval=tk.BooleanVar(self))
+        self.wait_mode = tk.StringVar(self)
         label(wait, "MCP 委派等待模式").pack(anchor="w")
-        for title, value in [("持续等待，收到本轮结果后交给主助手评审", False), ("后台异步委派，立即返回任务编号", True)]:
-            ttk.Radiobutton(wait, text=title, value=value, variable=self.wait_fields["background"]).pack(anchor="w", pady=6)
-        for key, title, minimum in [("minutes", "单次阻塞等待（分钟，1–59）", 1),
-                                    ("progressMinutes", "定期汇报进度（分钟，0 为关闭）", 0)]:
+        for value, title in [("silent", "静默等待（推荐） · 尽量长时间等待，收到结果后评审"),
+                             ("periodic", "定期汇报 · 主助手只汇报 MCP 返回的进度"),
+                             ("supervised", "自主监督 · 到达间隔后，主助手可按需只读检查工作成果"),
+                             ("background", "后台委派 · 立即返回任务编号")]:
+            ttk.Radiobutton(wait, text=title, value=value, variable=self.wait_mode).pack(anchor="w", pady=5)
+        for key, title in [("minutes", "单次阻塞等待（分钟，1–59）"),
+                           ("progressMinutes", "汇报或监督间隔（分钟，1–59）")]:
             row = ttk.Frame(wait)
             row.pack(anchor="w", pady=10)
             label(row, title).pack(side="left")
-            ttk.Spinbox(row, textvariable=self.wait_fields[key], from_=minimum, to=59, width=8).pack(side="left", padx=12)
+            spin = ttk.Spinbox(row, textvariable=self.wait_fields[key], from_=1, to=59, width=8)
+            spin.pack(side="left", padx=12)
+            if key == "progressMinutes":
+                self.progress_spin = spin
+        self.wait_mode.trace_add("write", self.sync_wait_mode)
         for key, title in [("autoRenew", "超时后自动续等"), ("duringApproval", "本机弹窗审批期间继续等待")]:
             ttk.Checkbutton(wait, text=title, variable=self.wait_fields[key]).pack(anchor="w", pady=8)
         for tip in ["MCP 单次调用最长 59 分钟。到达上限或汇报进度后，需要主助手继续调用 baton_wait。",
-                    "进度来自助手事件。关闭定期汇报时，主助手无需轮询目录和历史。",
+                    "静默模式会建议 Codex 延长外层等待。客户端仍可能提前唤醒主助手。",
                     "请在“常规与接入”检查 Codex 工具超时。空闲退出时间仅影响没有任务的宿主。"]:
             label(wait, tip, True).pack(anchor="w", pady=5)
         general = ttk.Frame(self.tabs, padding=24)
@@ -783,6 +790,9 @@ class Settings(tk.Tk):
         row.pack(anchor="w")
         for title, action in [("检测接入", self.detect), ("更新 Codex 接入", self.install), ("复制接入配置", self.copy_toml)]:
             ttk.Button(row, text=title, command=action).pack(side="left", padx=4)
+        ttk.Separator(general).pack(fill="x", pady=12)
+        label(general, "可选技能 · 使用 MCP 无需安装。安装后可在其他项目中按名称选用 agent-baton。", True).pack(anchor="w")
+        ttk.Button(general, text="安装或更新用户技能", command=self.install_skill).pack(anchor="w", pady=6)
         bottom = tk.Frame(self, bg=PAPER)
         bottom.pack(fill="x", padx=22, pady=16)
         self.save_btn = ttk.Button(bottom, text="保存配置", style="Save.TButton", command=self.save)
@@ -814,6 +824,12 @@ class Settings(tk.Tk):
         if path:
             self.node_path.set(path)
 
+    def sync_wait_mode(self, *_):
+        enabled = self.wait_mode.get() in ("periodic", "supervised")
+        self.progress_spin.configure(state="normal" if enabled else "disabled")
+        if enabled and self.wait_fields["progressMinutes"].get() in ("", "0"):
+            self.wait_fields["progressMinutes"].set("10")
+
     def read(self):
         if not CONFIG.exists():
             with CONFIG.open("xb") as config:
@@ -833,8 +849,12 @@ class Settings(tk.Tk):
         self.permission.current(list(self.permissions.values()).index(mode) if mode in self.permissions.values() else 0)
         self.dialogs.set(settings.get("approvalDialog", True))
         self.idle.set(settings.get("idleMinutes", 90))
-        for key, default in dict(minutes=59, progressMinutes=0, autoRenew=True, duringApproval=True, background=False).items():
-            self.wait_fields[key].set(settings.get("waiting", {}).get(key, default))
+        waiting = settings.get("waiting", {})
+        for key, default in dict(minutes=59, progressMinutes=0, autoRenew=True, duringApproval=True).items():
+            self.wait_fields[key].set(waiting.get(key, default))
+        self.wait_mode.set("background" if waiting.get("background") else
+                           "supervised" if waiting.get("supervise") else
+                           "periodic" if waiting.get("progressMinutes") else "silent")
         self.detect()
         for page in self.pages:
             page.load(settings)
@@ -845,6 +865,7 @@ class Settings(tk.Tk):
     def snapshot(self):
         values = [self.idle.get(), self.node_path.get(), self.order.get(),
                   self.fallback.get(), self.match.get(), self.ambiguity.get(), self.permission.get(), self.dialogs.get()]
+        values.append(self.wait_mode.get())
         values.extend(v.get() for v in self.wait_fields.values())
         for page in self.pages:
             values.extend(v.get() for v in vars(page).values() if isinstance(v, tk.Variable))
@@ -877,10 +898,19 @@ class Settings(tk.Tk):
             raise ValueError("空闲退出时间应为 1 至 525600 分钟的整数。")
         data["idleMinutes"] = int(value)
         waiting = {k: v.get() for k, v in self.wait_fields.items()}
-        for key, minimum in [("minutes", 1), ("progressMinutes", 0)]:
+        mode = self.wait_mode.get()
+        waiting.update(background=mode == "background", supervise=mode == "supervised")
+        if mode in ("silent", "background"):
+            waiting["progressMinutes"] = "0"
+        for key in ("minutes", "progressMinutes"):
+            minimum = 0 if key == "progressMinutes" and mode in ("silent", "background") else 1
             if not waiting[key].isdecimal() or not minimum <= int(waiting[key]) <= 59:
-                raise ValueError("请检查委派等待时间（1–59 分钟）和汇报间隔（0–59 分钟）。")
+                raise ValueError("请选择 1–59 分钟的等待时间和汇报间隔。")
             waiting[key] = int(waiting[key])
+        # Older configurations could request progress for a later explicit wait on a background run.
+        previous = data.get("waiting", {})
+        if waiting["background"] and previous.get("background"):
+            waiting["progressMinutes"] = previous.get("progressMinutes", 0)
         data["waiting"] = waiting
         data["approvalDialog"] = self.dialogs.get()
         data.setdefault("codebuddy", {})["permissionMode"] = self.permissions[self.permission.get()]
@@ -947,6 +977,20 @@ class Settings(tk.Tk):
         self.clipboard_clear()
         self.clipboard_append(codex.snippet(name, self.desired()))
         self.status.set("已复制 Codex 配置。")
+
+    def install_skill(self):
+        path = codex.skill_path()
+        content = (ROOT / "SKILL.md").read_bytes()
+        old = path.read_bytes() if path.exists() else None
+        if old == content:
+            self.status.set("用户技能已与当前安装目录一致。")
+            return
+        prompt = f"将写入用户技能，供所有项目使用。\n{path}\n只复制 SKILL.md，不修改 MCP 或 Codex 配置。"
+        if old is not None:
+            prompt += "\n将覆盖已有技能，并把当前内容备份到 SKILL.md.agent-baton.bak。"
+        if messagebox.askyesno("安装 Agent Baton 技能", prompt, parent=self):
+            codex.install(path, old, content)
+            self.status.set("用户技能已保存。若技能列表未刷新，请重启 Codex。")
 
     def stop(self):
         self.run("正在检查已保存配置的服务…", stop_host,

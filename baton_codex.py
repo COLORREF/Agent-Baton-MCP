@@ -1,4 +1,4 @@
-"""Read and patch only the local Agent Baton stdio registration."""
+"""Manage the local Agent Baton stdio registration and optional user skill."""
 import copy
 import json
 import os
@@ -14,6 +14,10 @@ except ImportError:
 
 def config_path():
     return Path(os.getenv("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+
+
+def skill_path():
+    return Path.home() / ".agents" / "skills" / "agent-baton" / "SKILL.md"
 
 
 def registration(exe, server):
@@ -78,7 +82,7 @@ def install(path, baseline, payload):
     try:
         tmp.write_bytes(payload)
         if baseline is not None:
-            backup = path.with_name("config.toml.agent-baton.bak")
+            backup = path.with_name(path.name + ".agent-baton.bak")
             if backup.is_symlink():
                 raise ValueError("备份路径为符号链接，请先检查。")
             with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as b:

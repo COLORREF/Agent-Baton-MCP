@@ -2,6 +2,31 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {delegate,waitPolicy} from '../src/waiting.mjs'
 
+test('outer yield follows the next user-visible result, not internal renewal slices',async()=>{
+  for(const [config,ms,action] of [
+    [{},3540000,/Immediately call baton_wait/],
+    [{minutes:1},3540000,/Immediately call baton_wait/],
+    [{minutes:2,autoRenew:false},120000,/wait for user instructions/],
+    [{progressMinutes:7},420000,/Report only the supplied progress/],
+    [{supervise:true,progressMinutes:3},180000,/read-only evidence/],
+    [{supervise:true},600000,/read-only evidence/]
+  ]){
+    const policy=waitPolicy(config)
+    assert.equal(policy.budget,ms)
+    assert.ok(policy.instructions.includes('"yield_time_ms":'+ms))
+    assert.match(policy.instructions,/same cell_id/)
+    const result=await delegate(async(name,args)=>{
+      assert.equal(name,'wait')
+      assert.ok(!('yield_time_ms' in args))
+      assert.equal(args.progress,!!(config.progressMinutes||config.supervise))
+      assert.ok(args.timeout_ms<=ms)
+      return {state:'wait_timeout',run_ids:args.run_ids}
+    },policy,'wait',{run_ids:['test'],timeout_ms:5})
+    assert.match(result.next,action)
+    if(!policy.renew)assert.doesNotMatch(result.next,/Immediately call baton_wait/)
+  }
+})
+
 test('default waits 59 minutes without a flag, no polling or duplicate sends',async()=>{
   const calls=[]
   const r=await delegate(async(name,args)=>{

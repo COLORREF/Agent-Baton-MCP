@@ -11,14 +11,15 @@ const harness={type:'string',enum:['codebuddy','workbuddy'],description:'Pass th
 const effort={type:'string',enum:efforts,description:'Omit unless requested. Highest available = highest, literal Max tier = max.'}
 const context_window={anyOf:[{type:'integer',minimum:1},{type:'string'}],description:'Token budget, e.g. 1M, 200K, highest, lowest, default. Omit unless requested.'}
 const policy=waitPolicy(settings.waiting)
-const timeout_ms={type:'integer',minimum:1,maximum:3600000,description:'Omit for normal blocking waits.'}
-const background={type:'boolean',description:'Only true for explicit background work or parallel dispatch. Returns a receipt immediately.'}
-const workflow=policy.instructions+' On needs_input show action to the user. Never approve for them. On turn_ended verify files and tests before reporting completion.'
+const timeout_ms={type:'integer',minimum:1,maximum:3600000,description:'Omit to use the configured wait. Only shorten for an explicit user deadline.'}
+const background={type:'boolean',description:'Omit to follow user settings. True returns a receipt immediately. False waits for the result.'}
+const delivery=policy.background?'Background by default. Return a receipt unless foreground requested.':'Wait by default. Only use background for explicit background work or parallel dispatch.'
+const workflow=policy.instructions+' On needs_input show action to the user. Never approve for them. On turn_ended verify the outcome.'
 const tools=[
   tool('models','Query the selected CLI models. Without session_id this creates an empty session. No message is sent. details includes model limits and current session options.',{harness,cwd:string,session_id:string,details:{type:'boolean'}},['cwd']),
-  tool('send','Delegate once and wait. '+workflow+' Follow web_hint for login. Pass requested model ID or keywords verbatim, omit if unspecified. For model_ambiguous ask for an exact ID on the returned harness. Report unsupported options or missing models, never downgrade.',{harness,cwd:string,message:string,session_id:string,model:string,effort,context_window,background,timeout_ms},['cwd','message']),
+  tool('send','Delegate once. '+delivery+' '+workflow+' Follow web_hint for login. Pass requested model ID or keywords verbatim, omit if unspecified. For model_ambiguous ask for an exact ID on the returned harness. Report unsupported options or missing models, never downgrade.',{harness,cwd:string,message:string,session_id:string,model:string,effort,context_window,background,timeout_ms},['cwd','message']),
   tool('wait','Continue a prior delegation. Block until any turn ends or needs human input. '+workflow,{run_ids:{type:'array',items:string,minItems:1,maxItems:100},timeout_ms},['run_ids']),
-  tool('history','Recovery only. Never poll during an active wait. A dialog is handled by the host and does not end the wait.',{harness,cwd:string},[]),
+  tool('history','Recover lost receipts. Never poll during an active wait. awaiting_dialog means the host is still waiting for the user.',{harness,cwd:string},[]),
   tool('open','CodeBuddy only. Open official Web UI for this project. Select the session if necessary.',{run_id:string}),
   tool('cancel','Request cancellation of the specified run only when explicitly requested.',{run_id:string})
 ]
@@ -34,7 +35,7 @@ async function handle({method,id,params}){
     return
   }
   const ok=result=>send(id,{result})
-  if(method==='initialize')return ok({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(params?.protocolVersion)?params.protocolVersion:'2025-06-18',capabilities:{tools:{}},instructions:workflow,serverInfo:{name:'agent-baton',version:'0.5.0'}})
+  if(method==='initialize')return ok({protocolVersion:['2025-11-25','2025-06-18','2025-03-26','2024-11-05'].includes(params?.protocolVersion)?params.protocolVersion:'2025-06-18',capabilities:{tools:{}},instructions:delivery+' '+workflow,serverInfo:{name:'agent-baton',version:'0.5.0'}})
   if(method==='ping')return ok({})
   if(method==='tools/list')return ok({tools})
   if(method!=='tools/call'||!tools.some(t=>t.name===params?.name))return send(id,{error:{code:-32601,message:'Unknown method or tool'}})

@@ -1,13 +1,23 @@
 ---
 name: agent-baton
-description: 用户明确要求通过 Agent Baton、baton.cmd 或其安装路径委派 WorkBuddy、CodeBuddy 时使用。在 Windows 当前项目中发出任务、等待完成或人工审批、续聊并验收。普通编程请求不自动委派。
+description: 用户明确要求通过 Agent Baton MCP、baton.cmd 或安装路径委派 CodeBuddy、WorkBuddy 时使用。支持 Windows 项目委派、静默等待、审批、续聊和验收。普通编程请求不自动委派。
 ---
 
-# 通过路径委派
+# Agent Baton 委派
 
-使用本文件同目录的 `baton.cmd`，不需要注册 MCP、安装技能、启动新 Codex 或阅读源码。安装目录只用于定位命令。保持当前终端位于用户要委派的项目，或用 `--cwd` 指定该项目绝对路径。子助手直接操作真实文件。
+按用户指定的入口操作。未指定入口且已提供 `baton_send` 时优先使用 MCP。只通过一个入口派发任务。子助手直接操作目标项目的真实文件。
 
-## 发送并等待
+## MCP 委派与等待
+
+1. 调用一次 `baton_send`，传目标项目绝对路径 `cwd`、任务 `message`、用户指定的 `harness`、`model` 和档位。默认省略 `timeout_ms` 和 `background`，遵循当前服务的等待策略。后台回执仅表示已受理。续聊沿用原 cwd、harness、session_id。
+2. 前台等待时，如果 Codex 外层执行器支持 `yield_time_ms`，首次调用和后续等待都使用工具说明建议的毫秒数，默认 3540000（59 分钟），受限时取客户端允许的最长时长。这个参数只属于外层执行器，不传给 MCP。
+3. 若外层返回 `Script running`，立即用同一个 `cell_id` 继续等待。此时原调用仍在进行，不再调用 `baton_wait`，不重发，不轮询历史、文件或进程。除用户询问或需要介入外，静默等待期间不发例行进度消息。
+4. 收到 MCP 的 `state: wait_timeout` 才按 `next` 操作。自动续等时用原 `run_ids` 调用 `baton_wait`。定期汇报只用返回的进度，自主监督可在间隔结束时按需只读核实。关闭续等时报告未完成并保留 ID。并行派发后可用一次 `baton_wait` 等待多个 ID。
+5. `awaiting_dialog` 表示本机正在等待用户决定，保持等待。`needs_input` 时立即转达 `action`，由用户本人处理，之后用原 ID 续等。不要代为审批。回执丢失时用 `baton_history` 核对后再决定是否派发。
+
+## 按路径使用命令行
+
+用户指定命令行时，在 Agent Baton 安装目录定位 `baton.cmd`。单独安装的技能目录只含说明，不含程序。未提供安装路径且无法定位时询问用户。保持终端位于目标项目，或用 `--cwd` 指定目标绝对路径。
 
 在 PowerShell 中将示例路径、助手、模型和正文换成用户指定的值。用户指定助手时必须传入对应的 `--harness`，不支持的助手请说明原因，不自行替换。用户只说模型系列时按原词传入，例如 `--model deepseek`，不要猜具体版本。未指定助手或模型时分别省略对应参数，交给本机委派设置选择。正文用 UTF-8 标准输入，避免批处理解释特殊字符。按用户授权描述任务范围、约束和验收要求。
 
@@ -34,13 +44,12 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 - `model_ambiguous` 尚未发送。列出 candidates 中的完整 ID、名称及默认项，询问用户。确认后使用返回的 harness 和选定的完整模型 ID 发送一次，续聊保留原 session_id。
 - `model_not_found` 尚未发送。说明请求的模型、检查过的助手及可用数量，询问是否查看模型列表或更换模型。不要擅自省略模型或改用另一助手。
 
-- `wait_timeout` 只代表本次等待到期。用同一 ID 执行 `& $baton wait --run-id $id`，不要轮询 history。
-- Windows 弹窗审批期间继续等待。返回 `needs_input` 时立即将 action 中的备用命令展示给用户，由本人处理。不要代为审批。处理后继续 wait。
+- 命令行返回 `wait_timeout` 时用同一 ID 执行 `& $baton wait --run-id $id`，不要轮询 history。遇到审批时遵循上面的人工处理规则。
 - `turn_ended` 时检查 summary、failed_tools、reported_diffs，并按任务独立核对文件、差异和测试结果。摘要可能截断。
 - `interrupted`、`incomplete`、`cancelled` 或命令报错时说明原因。认证问题交由用户在 AgentBaton.pyw 处理，不自动换助手或重发。
-- 发送回执丢失时先用 `& $baton history --cwd .` 核对，避免重复派发。不要输出本机配置、凭据或私密对话。
+- 命令行发送回执丢失时先用 `& $baton history --cwd .` 核对，避免重复派发。不要输出本机配置、凭据或私密对话。
 
-## 其他操作
+## 其他命令行操作
 
 - 并行任务可用 `send` 代替 `run`，再以多个 `--run-id` 调用一次 `wait`。任一任务返回后移除已处理的 ID。
 - 续聊用相同目录、助手和 `--session-id`。查询模型用 `models --harness workbuddy` 或 `models --harness codebuddy`，可能创建空会话。

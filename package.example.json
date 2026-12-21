@@ -12,6 +12,7 @@
       "minutes": 59,
       "autoRenew": true,
       "progressMinutes": 0,
+      "supervise": false,
       "duringApproval": true,
       "background": false
     },

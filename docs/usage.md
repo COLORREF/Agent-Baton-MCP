@@ -40,17 +40,28 @@ MCP 默认在发送后等待本轮结果。仅在返回 `wait_timeout` 或显式
 
 “委派等待”对应 `baton.waiting`，保存后重启 MCP。以下策略适用于 MCP，命令行仍区分 run、send 和 wait。
 
+默认选中“静默等待”。如果客户端把请求包装在 Codex 的执行单元中，外层可能先返回 `Script running`。这时原请求仍在进行，主助手应继续等同一个 `cell_id`。仅当 MCP 返回 `wait_timeout` 后才按 `next` 决定是否再调用 `baton_wait`。外层的 `yield_time_ms` 不属于 MCP 参数。
+
+静默模式默认建议外层一次等 3540000 毫秒。定期汇报和自主监督模式会缩短到用户设置的间隔。关闭自动续等时，建议值也会受单段等待时间限制。客户端可能自行限制等待长度或要求中途更新，MCP 无法强制主助手休眠。
+
 | 设置 | 默认值 | 效果 |
 |---|---|---|
 | background | false | 默认前台等待，开启后只返回回执。调用时可显式覆盖 |
 | minutes | 59 | 每段阻塞等待 1–59 分钟 |
 | autoRenew | true | 短段超时在同一次工具调用内续等。关闭时，段超时提示主助手报告未完成并等待指示 |
 | progressMinutes | 0 | 默认不轮询。设为 1–59 后按间隔返回运行阶段、工具启动次数和待审批数，主助手可汇报后续等 |
+| supervise | false | 定期汇报只使用 MCP 返回的进度。启用自主监督后，主助手可在间隔结束时按需只读核实。未指定有效间隔时默认 10 分钟 |
 | duringApproval | true | 弹窗期间保持等待，历史显示 awaiting_dialog。关闭后弹窗出现即返回 needs_input |
 
 单次 MCP 调用上限为 59 分钟，包含派发准备时间。显式 timeout_ms 可缩短调用。达到调用边界或汇报间隔后，开启续等时主助手应立即用原 run_ids 再调用 baton_wait。MCP 无法在客户端已结束对话后自行恢复。弹窗启动后 15 秒内未报告可见时，回退到命令行审批。
 
 接入检测读取 CODEX_HOME 下的 config.toml，默认路径为 ~/.codex/config.toml。它核对磁盘注册参数，无法确认已运行进程是否重新加载。自动检测和更新需要 Python 3.11+。更新会沿用已注册的 agent-baton 或 agent_baton，替换 command、args 和 tool_timeout_sec，保留 enabled、cwd 和其他配置。两个名称同时存在时请先手动合并。已有文件在同目录备份为 config.toml.agent-baton.bak，备份也请按敏感文件保管。自定义启动参数请先核对后再确认。
+
+### 技能与接入的区别
+
+“更新 Codex 接入”注册 MCP 工具。“安装或更新用户技能”将独立的 `SKILL.md` 复制到用户技能目录，供不同项目选用。两者分别确认，普通保存不会安装技能。更新已有技能会保留上一份 `SKILL.md.agent-baton.bak`。如果只需一个项目发现技能，可将文件放到项目的 `.agents/skills/agent-baton/SKILL.md`，避免同时安装同名副本。
+
+Codex 选中技能后才读取正文。MCP 启动时通过 `initialize.instructions` 提供等待规则，`baton_send` 和 `baton_wait` 的描述也包含这些规则。无需额外调用工具获取技能。技能副本不包含命令行程序，使用 CLI 时仍需指向实际安装目录。
 
 ## 委派设置
 
@@ -137,12 +148,12 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 |---|---|---|
 | baton_models | cwd、可选 harness、session_id 和 details | 查询当前模型和可用 ID。省略会话时创建空会话，不发消息 |
 | baton_send | cwd 绝对目录、message、可选 harness、session_id、model、effort、context_window、background、timeout_ms | 默认等待本轮结束、需命令行审批或超时。并行派发使用 background 为 true，只返回回执。相同会话正在执行时拒绝第二次发送 |
-| baton_wait | run_ids 数组、可选 timeout_ms | 等待任一运行结束、需命令行审批或超时。timeout_ms 可缩短本次等待，不能超过启动参数指定的等待时限 |
+| baton_wait | run_ids 数组、可选 timeout_ms | 等待任一运行结束、需要人工介入或超时。timeout_ms 可缩短本次等待，不能延长配置的等待时限 |
 | baton_history | 可选 cwd 和 harness | 最近 20 次委派的标识和状态，不含正文 |
 | baton_open | run_id | 仅 CodeBuddy 可打开对应项目官方 Web UI |
 | baton_cancel | run_id | 请求宿主停止。需等待最终取消回执 |
 
-wait_timeout 仅表示此次等待到期，立即保持原 run_ids 再等。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消等待只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。CLI 的 send 仍只返回回执，run 会等待一次。
+wait_timeout 仅表示此次等待到期，开启自动续等时用原 run_ids 再等。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消等待只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。CLI 的 send 仍只返回回执，run 会等待一次。
 
 turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_tools 和 reported_diffs 仅汇总协议报告的失败工具及 diff，不代表完整磁盘差异或测试验收。未覆盖的结束原因返回 incomplete。Codex 仍需独立审核修改与测试结果。首版不支持运行中插入消息、自动重试、失败自动恢复或多用户隔离。
 

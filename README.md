@@ -17,10 +17,16 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 ## 等待、审批和网页登录
 
 - **升级后先检查接入。** 在“常规与接入”点“检测接入”，核对安装目录和 `tool_timeout_sec = 3600`。如需调整，点“更新 Codex 接入”并确认，然后重启 Codex。自动检测与更新需要 Python 3.11+。普通保存只修改本地 package.json。
-- **在“委派等待”配置 MCP。** 默认前台等待 59 分钟、自动续等、弹窗期间继续等待。进度汇报默认关闭，可设置汇报间隔或切换后台模式。空闲退出时间与等待时限独立。
+- **在“委派等待”选择模式。** 默认静默等待，建议 Codex 外层也一次等 59 分钟。定期汇报只使用 MCP 进度，自主监督允许主助手在指定间隔后按需只读检查，后台委派立即返回回执。客户端仍可能提前唤醒主助手。
 - **默认等到本轮结束。** 在 Codex 中调用 `baton_send` 后，MCP 保持等待，收到结果后由主助手验收。超过单次等待时限时，主助手应立即用原 ID 调用 `baton_wait`，无需重发任务。显式传 `background: true` 可只拿回执，适合并行委派。
 - **在“委派设置”选择权限。** CodeBuddy 默认使用 `default`。在可信项目可选 `auto` 让 CodeBuddy 自动审查操作，或用 `acceptEdits` 自动允许编辑。仍需人工决定时，Windows 默认弹窗逐项确认，主助手继续等待。关闭弹窗或无法显示时才需要用备用命令。
 - **状态窗口里的 run_id 是任务编号。** 临时密码模式请用自动打开的页面或 `baton_open` 登录。聊天中的普通链接不含密码。改固定密码前先结束任务并停止空闲服务，保存后重启 MCP，访问新服务的地址。取消任务不会重启服务。
+
+## 可选的 Codex 技能
+
+注册 MCP 后可以直接委派。等待规则放在 MCP 初始化说明和工具描述中，不依赖客户端选中技能。
+
+如需在多个项目中复用更完整的操作说明，可在“常规与接入”点“安装或更新用户技能”。确认后仅复制 [SKILL.md](SKILL.md) 到 `~/.agents/skills/agent-baton/SKILL.md`。在技能选择器中选中 `agent-baton`，或在 Codex CLI 中使用 `$agent-baton`。只想临时使用时，可以直接要求 Codex 读取安装目录中的 SKILL.md。详见 [Codex 技能发现说明](https://learn.chatgpt.com/docs/build-skills)。
 
 ## 默认助手和模型选择
 
@@ -106,6 +112,6 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs` 和 `test/workbuddy.mjs` 进行离线测试。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs` 和 `test/workbuddy.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查接入和技能安装。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
 本项目采用 [MIT 许可证](LICENSE)。

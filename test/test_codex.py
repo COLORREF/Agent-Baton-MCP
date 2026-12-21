@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import baton_codex as codex
@@ -32,3 +33,14 @@ class Registration(unittest.TestCase):
     def test_ambiguous(self):
         with self.assertRaises(ValueError):
             codex.patch(b"[mcp_servers.agent_baton]\n[mcp_servers.agent-baton]", self.fields)
+
+    def test_skill_is_independent_of_registration(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(Path, "home", return_value=Path(directory)):
+            path = codex.skill_path()
+            self.assertEqual(path.relative_to(directory).as_posix(), ".agents/skills/agent-baton/SKILL.md")
+            codex.install(path, None, b"previous")
+            content = (Path(__file__).resolve().parents[1] / "SKILL.md").read_bytes()
+            codex.install(path, b"previous", content)
+            self.assertEqual(path.read_bytes(), content)
+            self.assertEqual(path.with_name("SKILL.md.agent-baton.bak").read_bytes(), b"previous")
+            self.assertFalse(list(Path(directory).rglob("config.toml*")))
