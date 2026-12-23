@@ -1,6 +1,7 @@
 param(
     [string]$NodePath,
     [string]$CodeBuddyEntry,
+    [string]$DataDir,
     [switch]$NoBrowser
 )
 $ErrorActionPreference = 'Stop'
@@ -29,7 +30,19 @@ if ($CodeBuddyEntry) {
     $settings.baton.codebuddy.entry=$entry.FullName
     if ($NoBrowser) {$settings.baton.codebuddy.openWeb=$false}
 }
-if ($NodePath -or $CodeBuddyEntry) {
+if ($PSBoundParameters.ContainsKey('DataDir')) {
+    if ($DataDir) {
+        if ($DataDir -notmatch '^[A-Za-z]:[\\/]' -or ($DataDir -split '[\\/]') -contains '..') {
+            throw 'Provide a local absolute data directory or an empty string for the default.'
+        }
+        $DataDir = [IO.Path]::GetFullPath($DataDir)
+        if ($DataDir -eq [IO.Path]::GetPathRoot($DataDir) -or (Test-Path -LiteralPath $DataDir -PathType Leaf)) {
+            throw 'Select a dedicated data directory, not a drive root or a file.'
+        }
+    }
+    $settings.baton | Add-Member -Force -NotePropertyName dataDir -NotePropertyValue $DataDir
+}
+if ($NodePath -or $CodeBuddyEntry -or $PSBoundParameters.ContainsKey('DataDir')) {
     [IO.File]::WriteAllText($config,($settings | ConvertTo-Json -Depth 20))
 }
 if ($node.Contains("'") -or $server.Contains("'")) {throw "TOML path contains quote"}

@@ -17,9 +17,10 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 ## 等待、审批和网页登录
 
 - **升级后先检查接入。** 在“常规与接入”点“检测接入”，核对安装目录和 `tool_timeout_sec = 3600`。如需调整，点“更新 Codex 接入”并确认，然后重启 Codex。自动检测与更新需要 Python 3.11+。普通保存只修改本地 package.json。
-- **在“委派等待”选择模式。** 默认静默等待，建议 Codex 外层也一次等 59 分钟。定期汇报只使用 MCP 进度，自主监督允许主助手在指定间隔后按需只读检查，后台委派立即返回回执。客户端仍可能提前唤醒主助手。
+- **在“数据与清理”管理本机记录。** 可指定数据目录、查看文件用途和占用，批量选中没有任务的记录，确认后移入可恢复的回收站。切换目录保留原文件。详见[数据目录与清理](docs/usage.md#数据目录与清理)。
+- **在“等待与汇报”选择模式。** 默认静默等待，建议 Codex 外层也一次等 59 分钟。定期汇报只使用 MCP 进度，自主监督允许主助手在指定间隔后按需只读检查，后台委派立即返回回执。客户端仍可能提前唤醒主助手。
 - **默认等到本轮结束。** 在 Codex 中调用 `baton_send` 后，MCP 保持等待，收到结果后由主助手验收。超过单次等待时限时，主助手应立即用原 ID 调用 `baton_wait`，无需重发任务。显式传 `background: true` 可只拿回执，适合并行委派。
-- **在“委派设置”选择权限。** CodeBuddy 默认使用 `default`。在可信项目可选 `auto` 让 CodeBuddy 自动审查操作，或用 `acceptEdits` 自动允许编辑。仍需人工决定时，Windows 默认弹窗逐项确认，主助手继续等待。关闭弹窗或无法显示时才需要用备用命令。
+- **在“路由与权限”选择权限。** CodeBuddy 默认使用 `default`。在可信项目可选 `auto` 让 CodeBuddy 自动审查操作，或用 `acceptEdits` 自动允许编辑。仍需人工决定时，Windows 默认弹窗逐项确认，主助手继续等待。关闭弹窗或无法显示时才需要用备用命令。
 - **状态窗口里的 run_id 是任务编号。** 临时密码模式请用自动打开的页面或 `baton_open` 登录。聊天中的普通链接不含密码。改固定密码前先结束任务并停止空闲服务，保存后重启 MCP，访问新服务的地址。取消任务不会重启服务。
 
 ## 可选的 Codex 技能
@@ -30,7 +31,7 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 
 ## 默认助手和模型选择
 
-在 `AgentBaton.pyw → 委派设置` 中选择默认 CLI 与顺序。自动模式沿用旧配置，优先选择已启用的 CodeBuddy，其次是 WorkBuddy。也可以固定其中一个为首选。修改前请停止空闲宿主，保存后重启 MCP。
+在 `AgentBaton.pyw → 路由与权限` 中选择默认 CLI 与顺序。自动模式沿用旧配置，优先选择已启用的 CodeBuddy，其次是 WorkBuddy。也可以固定其中一个为首选。修改前请停止空闲宿主，保存后重启 MCP。
 
 - **自动顺延默认关闭。** 打开后，未指定助手的新任务可以在发送前跳过未启用、启动失败、未登录或没有目标模型的助手。下一项可能使用其他账号及额度。显式指定助手、续聊或已经发送的请求均不会自动切换。
 - **智能匹配默认开启。** 优先完整模型 ID，其次显示名称、忽略大小写与常见分隔符的匹配、关键词匹配。可切换为仅接受完整 ID。未指定模型时使用该助手的默认设置。
@@ -106,12 +107,15 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 | `src/` | MCP 服务、命名管道、后台宿主与两个 CLI 适配器 |
 | `test/` | 离线测试与真实委派测试 |
 | `docs/` | 使用指南、提交规范、阶段性调研和实测记录 |
-| `AgentBaton.pyw` | 图形配置与账号管理 |
+| `AgentBaton.pyw` | 配置窗口、导航、委派与等待设置 |
+| `baton_adapters.py`、`baton_cli.py` | 助手设置、CLI 操作与本地配置读写 |
+| `baton_data_ui.py`、`baton_storage.py` | 数据页、目录识别与清理 |
+| `baton_codex.py` | Codex 接入与用户技能 |
 | `configure.ps1`、`pack.ps1` | 生成接入配置、构建源码包 |
 | `runtime/`、`dist/` | 可选的开发测试环境和生成的分发包，Git 忽略 |
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs` 和 `test/workbuddy.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查接入和技能安装。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs` 和 `test/workbuddy.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
 本项目采用 [MIT 许可证](LICENSE)。

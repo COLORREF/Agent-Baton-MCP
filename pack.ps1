@@ -1,12 +1,12 @@
 $ErrorActionPreference = 'Stop'
-$helper = 'baton_codex.py'
+$helpers = 'baton_codex.py','baton_cli.py','baton_adapters.py','baton_storage.py','baton_data_ui.py'
 $files = 'src','src/node.cmd','baton.cmd','SKILL.md','AgentBaton.pyw','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist')
 $target = Join-Path $dist.FullName 'agent-baton-source.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::Open($target + '.tmp','Create')
 try {
-    foreach ($name in ($files + $helper)) {
+    foreach ($name in ($files + $helpers)) {
         $path = Join-Path $PSScriptRoot $name
         $items = if ($name -eq 'src') { Get-ChildItem $path -File -Filter '*.mjs' }
                  elseif ($name -eq 'docs') { Get-ChildItem $path -File -Filter '*.md' }

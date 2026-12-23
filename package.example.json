@@ -6,6 +6,7 @@
   "engines": { "node": ">=22.15" },
   "scripts": { "start": "node src/server.mjs" },
   "baton": {
+    "dataDir": "",
     "idleMinutes": 90,
     "approvalDialog": true,
     "waiting": {

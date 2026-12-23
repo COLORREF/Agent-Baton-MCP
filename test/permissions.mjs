@@ -12,7 +12,8 @@ test('password change during a run, queued approvals and fresh MCP configuration
   process.env.USERPROFILE=process.env.HOME=cwd
   const file=process.env.BATON_CONFIG=path.join(cwd,'package.json')
   const codebuddy={enabled:true,entry:'mock.mjs',openWeb:false}
-  const save=()=>fs.writeFileSync(file,JSON.stringify({baton:{codebuddy,approvalDialog:false}}))
+  let dataDir=path.join(cwd,'custom data')
+  const save=()=>fs.writeFileSync(file,JSON.stringify({baton:{codebuddy,approvalDialog:false,dataDir}}))
   save()
   fs.writeFileSync(path.join(cwd,'mock.mjs'),String.raw`
 import http from 'node:http'
@@ -53,6 +54,9 @@ http.createServer(async(req,res)=>{
 `)
   const {call}=await import('../src/client.mjs')
   const {dir}=await import('../src/config.mjs')
+  assert.equal(path.dirname(dir),path.join(dataDir,'hosts'))
+  assert.deepEqual(await call('shutdown',{},undefined,false),{stopping:false})
+  assert.ok(!fs.existsSync(dataDir))
   // Each new process sees the saved configuration, like approve.cmd.
   function fresh(name,args={}){
     const code="import {call} from './src/client.mjs'; const [op,args]=JSON.parse(process.argv[1]); console.log(JSON.stringify(await call(op,args,undefined,op!=='shutdown')))"
@@ -133,6 +137,7 @@ http.createServer(async(req,res)=>{
   assert.match(pending.action,/approve.cmd/)
   codebuddy.password='fake-password-for-test-only'
   codebuddy.permissionMode='auto'
+  dataDir=''
   save()
   for(const op of ['send','models','open'])await assert.rejects(call(op,args),/重启 Agent Baton MCP/)
   assert.equal((await call('history')).length,5)
@@ -159,5 +164,6 @@ http.createServer(async(req,res)=>{
   assert.equal(fresh('wait',ids).state,'needs_input')
   fresh('cancel',{run_id:second.run_id})
   assert.equal(fresh('wait',ids).state,'cancelled')
-  assert.ok(!fs.readdirSync(path.dirname(dir)).some(x=>x.startsWith('pending-')))
+  assert.ok(fs.existsSync(path.join(dir,'runs.json')))
+  assert.ok(!fs.readdirSync(path.join(cwd,'.agent-baton')).some(x=>x.startsWith('pending-')))
 })

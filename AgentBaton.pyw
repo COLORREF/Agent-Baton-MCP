@@ -1,189 +1,20 @@
 """Agent Baton settings. Standard library only. Double-click on Windows."""
 import copy
-import baton_codex as codex
-import http.client
-import secrets
-import socket
-import time
 import json
 import os
 from pathlib import Path
 import queue
-import re
-import shutil
-import subprocess as sp
-import tempfile
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 
-ROOT = Path(__file__).resolve().parent
-CONFIG = ROOT / "package.json"
-HIDDEN = getattr(sp, "CREATE_NO_WINDOW", 0)
+import baton_codex as codex
+from baton_cli import ROOT, CONFIG, resolve, node, save_document, stop_host
+from baton_adapters import ADAPTERS, label
+from baton_data_ui import DataPage
 
 BLUE, INK, MUTED, PAPER = "#185ac6", "#162943", "#536782", "#f3f6fb"
 FONT = "Microsoft YaHei UI"
-
-
-def resolve(value):
-    return (ROOT / value).resolve()
-
-
-def node(selected=None):
-    if selected is None:
-        selected = json.loads(CONFIG.read_text("utf-8-sig")).get("baton", {}).get("nodePath", "")
-    candidate = os.getenv("BATON_NODE") or selected or ROOT / "runtime/node.exe"
-    if not selected and not os.getenv("BATON_NODE") and not Path(candidate).is_file():
-        candidate = shutil.which("node.exe") or candidate
-    if not Path(candidate).is_absolute() or Path(candidate).name.lower() != "node.exe" or not Path(candidate).is_file():
-        raise ValueError("请在常规与接入中选择 node.exe，或检查 BATON_NODE。")
-    return str(Path(candidate).resolve())
-
-
-def save_document(path, baseline, document):
-    # Do not overwrite concurrent edits or truncate a valid JSON file on failure.
-    payload = (json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-            temp = Path(f.name)
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-        if path.read_bytes() != baseline:
-            raise ValueError("文件已被其他程序修改。请重新加载后再编辑。")
-        os.replace(temp, path)
-        return payload
-    finally:
-        if temp:
-            temp.unlink(missing_ok=True)
-
-
-def workspace():
-    folder = Path.home() / ".agent-baton" / "cli-setup"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
-
-
-def cli_env(directory=None):
-    env = {**os.environ, "DISABLE_AUTOUPDATER": "1",
-           "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "1" if directory else "0"}
-    if directory:
-        env.update(CODEBUDDY_CONFIG_DIR=str(directory), WORKBUDDY_CONFIG_DIR=str(directory))
-    return env
-
-
-def query_models(command, directory=None, selected=""):
-    response = sp.run([command[0], str(ROOT / "src/model-info.mjs"), command[1], str(workspace()), selected],
-                      env=cli_env(directory), cwd=ROOT, creationflags=HIDDEN,
-                      capture_output=True, timeout=100, check=True)
-    result = json.loads(response.stdout)
-    if result.get("error") == "login":
-        raise ValueError("请先登录所选 CLI。")
-    if not result.get("models"):
-        raise ValueError("无法获取模型。若显示已登录但认证失败，请退出 CLI 账号后重新登录。")
-    return result
-
-
-def stop_host():
-    # Use the MCP's authenticated transport, without invoking any .cmd or .ps1.
-    source = """import {call} from './src/client.mjs';
-    try {await call('shutdown',{},undefined,false)}
-    catch(e){process.exitCode=e.message==='Still running'?2:1}"""
-    result = sp.run([node(), "--input-type=module", "-e", source], cwd=ROOT,
-                    env={**os.environ, "BATON_CONFIG": str(CONFIG)}, timeout=12,
-                    creationflags=HIDDEN, capture_output=True)
-    if result.returncode == 2:
-        raise ValueError("有进行中的任务，请在任务结束后重试。")
-    if result.returncode:
-        raise ValueError("停止失败，请检查 Node.js 路径与宿主状态。")
-
-
-def account_request(command, action, method, cancel, *, directory=None):
-    """Use the official loopback account endpoints, never the interactive TUI."""
-    if directory and action not in ("status", "login", "logout"):
-        raise ValueError("内置 CLI 仅支持检测、登录和退出。")
-    if action in ("logout", "switch"):
-        stop_host()
-    host = "127.0.0.1"
-    with socket.socket() as sock:
-        sock.bind((host, 0))
-        port = sock.getsockname()[1]
-    password = secrets.token_hex(32)
-    proc = sp.Popen([*command, "--serve", "--host", host, "--port", str(port),
-                     "--auth", "password", "--permission-mode", "default",
-                     "--no-session-persistence"],
-                    cwd=workspace(), creationflags=HIDDEN, stdin=sp.DEVNULL,
-                    stdout=sp.DEVNULL, stderr=sp.DEVNULL,
-                    env={**cli_env(directory), "SERVER__HOST": host,
-                         "CODEBUDDY_GATEWAY_PASSWORD": password})
-
-    def request(endpoint):
-        conn = http.client.HTTPConnection(host, port, timeout=20 if endpoint == "login" else 6)
-        try:
-            body = json.dumps({"method": method}) if endpoint == "login" else None
-            conn.request("GET" if endpoint == "status" else "POST",
-                         "/api/v1/auth/account/" + endpoint, body=body,
-                         headers={"x-codebuddy-request": "1", "Content-Type": "application/json",
-                                  "Authorization": "Bearer " + password})
-            r = conn.getresponse()
-            if r.status != 200:
-                raise ValueError(f"CLI 账号接口返回 HTTP {r.status}，请刷新账号状态。")
-            return json.load(r)["data"]
-        finally:
-            conn.close()
-
-    try:
-        deadline = time.monotonic() + 40
-        while proc.poll() is None and time.monotonic() < deadline:
-            if cancel.is_set():
-                return None
-            try:
-                state = request("status")
-                break
-            except ConnectionRefusedError:
-                cancel.wait(0.3)
-        else:
-            raise ValueError("启动账号服务失败，请核对 CLI 路径和版本。")
-        return account_flow(request, state, action, method, cancel)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait()
-
-
-def account_flow(request, state, action, method, cancel):
-    if not isinstance(state.get("authenticated"), bool):
-        raise ValueError("无法确认登录状态，请检查 CLI 版本。")
-    if action == "status" or cancel.is_set():
-        return state
-    if action in ("logout", "switch") and state["authenticated"]:
-        if not request("logout").get("success"):
-            raise ValueError("未确认退出成功，请刷新账号状态。")
-        state = request("status")
-        if state.get("authenticated") is not False:
-            raise ValueError("账号仍显示已登录，请稍后重试。")
-    if action == "logout" or state["authenticated"] or cancel.is_set():
-        return state
-    methods = [v["id"] for v in state.get("loginMethods", [])]
-    if methods and method not in methods:
-        raise ValueError("当前 CLI 不支持所选登录站点。")
-    # The local CLI launches the authorization page. Opening authUrl again
-    # here creates a second tab for the same login attempt.
-    if not state.get("loginPending"):
-        result = request("login")
-        if not result.get("success") or result.get("loginError"):
-            raise ValueError("无法启动 CLI 授权，请检查网络与所选站点。")
-    deadline = time.monotonic() + 180
-    while time.monotonic() < deadline:
-        if cancel.wait(1):
-            return None
-        state = request("status")
-        if state.get("authenticated") is True:
-            return state
-        if state.get("loginError") or not state.get("loginPending"):
-            raise ValueError("登录未完成，请重新发起浏览器授权。")
-    raise ValueError("等待授权超时，请刷新账号状态或重新登录。")
 
 
 def check_icons(root):
@@ -203,461 +34,6 @@ def check_icons(root):
             icon.put("white", to=(2, 2, size-2, size-2))
         icons.append(icon)
     return icons
-
-
-def label(parent, text, hint=False):
-    return ttk.Label(parent, text=text, style="Hint.TLabel" if hint else "TLabel")
-
-
-class ModelOptions(ttk.Frame):
-    def __init__(self, page):
-        super().__init__(page)
-        self.page = page
-        self.info = {}
-        page.effort = tk.StringVar(page, "default")
-        page.window = tk.StringVar(page, "default")
-        row = ttk.Frame(self)
-        row.pack(fill="x")
-        label(row, "思考等级  ").pack(side="left")
-        self.level = ttk.Combobox(row, textvariable=page.effort, width=13, state="readonly")
-        self.level.pack(side="left")
-        label(row, "    上下文  ").pack(side="left")
-        self.size = ttk.Combobox(row, textvariable=page.window, width=14)
-        self.size.pack(side="left")
-        label(row, "  default 原生 · highest 最高 · lowest 最低", True).pack(side="left")
-        self.hint = label(self, "", True)
-        self.hint.pack(anchor="w")
-        page.model.trace_add("write", self.refresh)
-        self.refresh()
-
-    def refresh(self, *_):
-        selected = self.page.model.get().strip() or self.info.get("current")
-        model = next((m for m in self.info.get("models", []) if m["id"] == selected), {})
-        caps = self.info.get("capabilities", {}) if selected == self.info.get("selected") else {}
-        levels = caps.get("efforts", model.get("efforts") or [])
-        windows = caps.get("context_windows", [])
-        base = ["default", "highest", "lowest"]
-        self.level.configure(values=base + levels)
-        self.size.configure(values=base + [str(n) for n in windows])
-        limit = model.get("max_input_tokens") or "未知"
-        current = caps.get("context_window") or "未确认"
-        suffix = "请重新选择思考等级" if self.page.effort.get() not in base + levels else "可输入 1M，发送前校验"
-        self.hint.configure(text=f"标称输入上限 {limit} · 探测窗口 {current} · {suffix}")
-
-    def update_models(self, result):
-        self.info = result
-        ids = [m["id"] for m in result["models"]]
-        self.page.models.configure(values=["", *ids])
-        self.refresh()
-        self.page.app.status.set(f"已获取 {len(ids)} 个模型。选择后再次查询可核对会话档位。")
-
-    def load(self, cfg):
-        self.info = {}
-        self.page.effort.set(cfg.get("defaultEffort", "default"))
-        self.page.window.set(cfg.get("defaultContextWindow", "default"))
-        self.refresh()
-
-    def apply(self, data):
-        value = self.page.window.get().strip().lower() or "default"
-        if value not in ("default", "lowest", "highest") and not re.fullmatch(r"[1-9][0-9]*(?:[.][0-9]+)?[km]?", value):
-            raise ValueError("上下文请填写 default、highest、lowest、1M、200K 或正整数。")
-        data.update(defaultEffort=self.page.effort.get(), defaultContextWindow=value)
-
-
-class CodeBuddyPage(ttk.Frame):
-    key, title = "codebuddy", "CodeBuddy Code"
-    modes = ("随机密码", "密码文件", "环境变量", "固定密码（JSON）")
-
-    def __init__(self, app):
-        super().__init__(app.tabs, padding=(22, 16))
-        self.app = app
-        self.columnconfigure(1, weight=1)
-        self.enabled = tk.BooleanVar(self)
-        self.entry = tk.StringVar(self)
-        self.model = tk.StringVar(self)
-        self.mode = tk.StringVar(self)
-        self.web = tk.BooleanVar(self)
-        self.console = tk.BooleanVar(self)
-        self.refs = {mode: tk.StringVar(self) for mode in self.modes}
-        top = ttk.Frame(self)
-        top.grid(row=0, column=0, columnspan=3, sticky="ew")
-        ttk.Checkbutton(top, text="启用 CodeBuddy Code", variable=self.enabled).pack(side="left")
-        ttk.Button(top, text="退出账号", command=self.sign_out).pack(side="right")
-        ttk.Button(top, text="切换账号", command=lambda: self.sign_out(True)).pack(side="right", padx=8)
-        ttk.Button(top, text="登录", command=lambda: self.account("login")).pack(side="right")
-        bar = ttk.Frame(self)
-        bar.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(12, 2))
-        self.account_text = label(bar, "账号状态待刷新")
-        self.account_text.pack(side="left")
-        self.site = ttk.Combobox(bar, values=("中国站", "国际站"), state="readonly", width=9)
-        self.site.current(0)
-        self.entry.trace_add("write", lambda *_: self.account_text.configure(text="账号状态待刷新"))
-        self.site.pack(side="right")
-        ttk.Button(bar, text="刷新状态", command=self.account).pack(side="right", padx=8)
-        self.cancel = None
-        self.cancel_btn = ttk.Button(bar, text="取消等待", command=lambda: self.cancel.set())
-        label(self, "CLI 入口").grid(row=2, column=0, sticky="w", padx=(0, 18))
-        ttk.Entry(self, textvariable=self.entry).grid(row=2, column=1, sticky="ew", pady=(17, 4))
-        ttk.Button(self, text="浏览…", command=self.browse).grid(row=2, column=2, padx=(12, 0), sticky="e")
-        label(self, "选择官方完整版的 bin/codebuddy 文件。请只使用可信来源。", True).grid(row=3, column=1, columnspan=2, sticky="w")
-        label(self, "默认模型").grid(row=4, column=0, sticky="w")
-        self.models = ttk.Combobox(self, textvariable=self.model)
-        self.models.grid(row=4, column=1, sticky="ew", pady=(15, 4))
-        self.refresh = ttk.Button(self, text="获取模型", command=self.fetch)
-        self.refresh.grid(row=4, column=2, sticky="e")
-        label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=5, column=1, columnspan=2, sticky="w")
-        self.options = ModelOptions(self)
-        self.options.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
-        label(self, "启动选项").grid(row=7, column=0, sticky="w")
-        opts = ttk.Frame(self)
-        opts.grid(row=7, column=1, columnspan=2, sticky="w")
-        ttk.Checkbutton(opts, text="自动打开网页", variable=self.web).pack(side="left")
-        ttk.Checkbutton(opts, text="显示状态控制台（不显示密码）", variable=self.console).pack(side="left", padx=24)
-        label(self, "网页密码").grid(row=8, column=0, sticky="w")
-        mode = ttk.Combobox(self, values=self.modes, textvariable=self.mode, state="readonly", width=16)
-        mode.grid(row=8, column=1, sticky="w", pady=(15, 8))
-        mode.bind("<<ComboboxSelected>>", self.sync)
-        self.create = ttk.Button(self, text="新建密码文件", command=self.new_password)
-        self.create.grid(row=8, column=2, sticky="e")
-        self.ref = ttk.Entry(self, exportselection=False)
-        self.ref.grid(row=9, column=1, sticky="ew")
-        self.pick = ttk.Button(self, text="选择文件…", command=self.password_file)
-        self.pick.grid(row=9, column=2, sticky="e")
-        self.hint = label(self, "", True)
-        self.hint.grid(row=10, column=1, columnspan=2, sticky="w", pady=6)
-
-    def sync(self, event=None):
-        idx = self.modes.index(self.mode.get())
-        self.ref.configure(textvariable=self.refs[self.mode.get()], state="normal" if idx else "disabled",
-                           show="●" if idx == 3 else "")
-        self.pick.configure(text="显示密码" if idx == 3 else "选择文件…",
-                            command=self.toggle_password if idx == 3 else self.password_file)
-        self.create.grid() if idx == 1 else self.create.grid_remove()
-        self.pick.grid() if idx in (1, 3) else self.pick.grid_remove()
-        self.ref.grid() if idx else self.ref.grid_remove()
-        self.hint.configure(text=("临时密码由服务生成。请用自动打开的页面或 baton_open 登录。",
-                                  "选择已有的单行密码文件。只保存路径，不读取内容。",
-                                  "只填环境变量名，例如 BATON_WEB_PASSWORD，不要填密码。",
-                                  "16–256 位，明文存入 package.json。请勿提交或分享此文件。")[idx])
-
-    def toggle_password(self):
-        masked = bool(self.ref.cget("show"))
-        self.ref.configure(show="" if masked else "●")
-        self.pick.configure(text="隐藏密码" if masked else "显示密码")
-
-    def browse(self):
-        value = filedialog.askopenfilename(parent=self.app, title="选择 CodeBuddy 完整版入口")
-        if value:
-            path = Path(value)
-            self.entry.set(path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path))
-            self.models.configure(values=())
-
-    def password_file(self):
-        value = filedialog.askopenfilename(parent=self.app, title="选择本机私有密码文件")
-        if value:
-            self.refs[self.modes[1]].set(value)
-
-    def new_password(self):
-        value = simpledialog.askstring("设置 Web UI 密码",
-            "请输入 16–256 位独立密码（字母、数字或 ._~+/=-）。\n"
-            "密码将以明文保存在个人目录 .agent-baton 下，请勿使用账号密码。",
-            parent=self.app, show="*")
-        if value is None:
-            return
-        if not re.fullmatch(r"[-A-Za-z0-9._~+/=]{16,256}", value):
-            raise ValueError("密码长度或字符不符合要求。")
-        folder = Path.home() / ".agent-baton"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", delete=False,
-                                         prefix="web-", suffix=".txt", dir=folder) as f:
-            f.write(value)
-        self.refs[self.modes[1]].set(f.name)
-        self.app.status.set("已新建密码文件。请保存配置以使用该文件。")
-
-    def load(self, data):
-        c = data.get(self.key, {})
-        self.enabled.set(c.get("enabled", False))
-        entry = c.get("entry", "runtime/codebuddy/bin/codebuddy")
-        if self.entry.get() != entry:
-            self.entry.set(entry)
-        self.model.set(c.get("defaultModel", ""))
-        self.options.load(c)
-        self.web.set(c.get("openWeb", True))
-        self.console.set(c.get("showConsole", False))
-        self.refs[self.modes[1]].set(c.get("passwordFile", ""))
-        self.refs[self.modes[2]].set(c.get("passwordEnv", ""))
-        self.refs[self.modes[3]].set(c.get("password", ""))
-        self.mode.set(self.modes[3 if c.get("password") else 2 if c.get("passwordEnv") else 1 if c.get("passwordFile") else 0])
-        self.original_mode = self.mode.get()
-        self.sync()
-
-    def command(self):
-        entry = resolve(self.entry.get().strip())
-        if not entry.is_file() or entry.name.lower() != "codebuddy":
-            raise ValueError("请选择官方完整版的 bin/codebuddy 文件。")
-        return [node(self.app.node_path.get().strip()), str(entry)]
-
-    def apply(self, data):
-        if self.enabled.get():
-            self.command()
-        idx = self.modes.index(self.mode.get())
-        ref = self.refs[self.mode.get()].get().strip()
-        if idx == 1 and not resolve(ref).is_file():
-            raise ValueError("请选择存在的密码文件。")
-        if idx == 2 and not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", ref):
-            raise ValueError("请输入有效的环境变量名。")
-        if idx == 3 and not re.fullmatch(r"[-A-Za-z0-9._~+/=]{16,256}", self.refs[self.mode.get()].get()):
-            raise ValueError("网页密码应为 16–256 位字母、数字或 ._~+/=-，请勿使用账号密码。")
-        existing = data.setdefault(self.key, {})
-        self.options.apply(existing)
-        fallback = existing.get("passwordFile", "") if idx == 2 and self.mode.get() == self.original_mode else ""
-        existing.update(enabled=self.enabled.get(), entry=self.entry.get().strip(),
-            defaultModel=self.model.get().strip(), openWeb=self.web.get(), showConsole=self.console.get(),
-            passwordFile=ref if idx == 1 else fallback, passwordEnv=ref if idx == 2 else "",
-            password=ref if idx == 3 else "")
-
-    def account(self, action="status"):
-        if self.app.busy:
-            return
-        command = self.command()
-        method = "external" if self.site.current() == 1 else "internal"
-        self.cancel = threading.Event()
-        self.account_text.configure(text="正在检查账号…" if action == "status" else "正在处理账号请求…")
-        if action in ("login", "switch"):
-            self.cancel_btn.pack(side="right", padx=8)
-        def finish():
-            self.cancel_btn.pack_forget()
-            self.account_text.configure(text="账号状态待刷新")
-        def done(state):
-            finish()
-            if state is None or self.cancel.is_set():
-                self.app.status.set("已取消等待。可刷新账号状态。")
-                return
-            if self.entry.get().strip() != saved_entry:
-                self.app.status.set("入口已改变，请重新刷新。")
-                return
-            if not state["authenticated"]:
-                self.account_text.configure(text="未登录")
-                self.models.configure(values=())
-                self.app.status.set("点击登录，在浏览器完成官方授权。")
-                return
-            account = state.get("account") or {}
-            name = account.get("userName") or "CodeBuddy"
-            self.account_text.configure(text="已登录  ·  " + str(name)[:24])
-            if action in ("login", "switch"):
-                self.models.configure(values=())
-                self.fetch()
-            else:
-                self.app.status.set("当前账号可用。")
-        saved_entry = self.entry.get().strip()
-        text = {"login": "请在浏览器中授权，已登录则直接刷新模型。",
-                "switch": "正在切换账号，请在浏览器中登录新账号。",
-                "logout": "正在退出当前账号。", "status": "正在检测 CodeBuddy 登录状态…"}
-        self.app.run(text[action], lambda: account_request(command, action, method, self.cancel),
-                     done, on_error=finish, quiet=action == "status")
-
-    def sign_out(self, switch=False):
-        if self.app.busy:
-            return
-        action = "切换账号" if switch else "退出账号"
-        if messagebox.askyesno(action, "将停止当前配置的空闲服务并退出 CodeBuddy CLI 账号。\n"
-                               "使用同一登录状态的其他窗口也可能受影响。"
-                               + ("\n退出后请在浏览器中授权另一个账号。" if switch else "")
-                               + "\n确定继续？", parent=self.app, default="no"):
-            self.account("switch" if switch else "logout")
-
-    def fetch(self):
-        command = self.command()
-        def done(result):
-            if command != self.command():
-                self.app.status.set("CLI 路径已更改，请重新查询。")
-                return
-            self.options.update_models(result)
-        selected = self.model.get().strip()
-        self.app.run("正在查询可用模型…", lambda: query_models(command, selected=selected), done)
-
-
-def workbuddy_entry(exe):
-    folder = exe.parent
-    if exe.name.lower() == "workbuddy.exe":
-        versions = folder / "versions"
-        folders = [v for v in versions.glob("*") if re.fullmatch(r"\d+(?:\.\d+)+", v.name)]
-        folders.sort(key=lambda v: tuple(map(int, v.name.split("."))), reverse=True)
-        folders.append(folder)
-    else:
-        folders = [folder]
-    for version in folders:
-        cli = version / "resources/app.asar.unpacked/cli"
-        if (cli / "bin/codebuddy").is_file() and (cli / "dist/codebuddy-lite-wb.mjs").is_file():
-            return cli / "bin/codebuddy"
-    raise ValueError("未找到内置精简版 CLI，请选择实际版本目录的 WorkBuddy-app.exe。")
-
-
-class WorkBuddyPage(ttk.Frame):
-    key, title = "workbuddy", "WorkBuddy"
-
-    def __init__(self, app):
-        super().__init__(app.tabs, padding=22)
-        self.app = app
-        self.enabled = tk.BooleanVar(self)
-        self.directory = tk.StringVar(self)
-        self.model = tk.StringVar(self)
-        ttk.Checkbutton(self, text="启用 WorkBuddy 内置 CLI", variable=self.enabled).pack(anchor="w", pady=(0, 8))
-        self.exe = tk.StringVar(self)
-        self.cancel = threading.Event()
-        label(self, "WorkBuddy 桌面程序").pack(anchor="w")
-        row = ttk.Frame(self)
-        row.pack(fill="x", pady=8)
-        ttk.Entry(row, textvariable=self.exe).pack(side="left", expand=True, fill="x")
-        ttk.Button(row, text="浏览…", command=self.browse).pack(side="left", padx=6)
-        self.path_label = label(self, "", True)
-        self.path_label.configure(wraplength=800)
-        self.path_label.pack(anchor="w")
-        row = ttk.Frame(self)
-        row.pack(fill="x", pady=(12, 0))
-        label(row, "CLI 配置目录  ").pack(side="left")
-        ttk.Combobox(row, textvariable=self.directory, values=[str(Path.home()/v) for v in (".workbuddy", ".codebuddy")]).pack(side="left", expand=True, fill="x")
-        ttk.Button(row, text="浏览…", command=self.browse_dir).pack(side="left", padx=6)
-        label(self, "登录、模型查询和会话存储共用此目录。委派项目由调用时的 cwd 指定。", True).pack(anchor="w")
-        row = ttk.Frame(self)
-        row.pack(fill="x", pady=(12, 0))
-        label(row, "默认模型 ID   ").pack(side="left")
-        self.models = ttk.Combobox(row, textvariable=self.model)
-        self.models.pack(side="left", expand=True, fill="x")
-        ttk.Button(row, text="查询模型", command=self.fetch).pack(side="left", padx=6)
-        self.options = ModelOptions(self)
-        self.options.pack(fill="x", pady=(8, 0))
-        self.state_label = label(self, "内置 CLI 状态待检测")
-        self.state_label.pack(anchor="w", pady=14)
-        bar = ttk.Frame(self)
-        bar.pack(fill="x")
-        ttk.Button(bar, text="刷新状态", command=self.check).pack(side="left")
-        self.site = ttk.Combobox(bar, values=("中国站", "国际站"), state="readonly", width=9)
-        self.site.current(0)
-        self.site.pack(side="left", padx=8)
-        ttk.Button(bar, text="内置 CLI 登录", command=lambda: self.check("login")).pack(side="left")
-        ttk.Button(bar, text="退出内置 CLI 账号", command=lambda: self.check("logout")).pack(side="left", padx=6)
-        self.cancel_btn = ttk.Button(bar, text="取消等待", command=self.cancel.set)
-        ttk.Button(bar, text="桌面端登录说明", command=self.instructions).pack(side="right")
-        label(self, "若显示已登录但委派提示认证失败，请先退出内置 CLI 账号，再重新登录。", True).pack(anchor="w", pady=(16, 4))
-        label(self, "CLI 可能与 CodeBuddy 共享账号。默认模型留空沿用原生设置，暂不支持桌面同步。", True).pack(anchor="w")
-        self.directory.trace_add("write", self.refresh_path)
-        self.exe.trace_add("write", self.refresh_path)
-        app.node_path.trace_add("write", self.refresh_path)
-
-    def instructions(self):
-        messagebox.showinfo("桌面端登录", "请手动打开 WorkBuddy，完成登录后在桌面端确认账号。此处的刷新仅查询内置 CLI。", parent=self)
-
-    def browse(self):
-        path = filedialog.askopenfilename(parent=self, title="选择 WorkBuddy.exe 或 WorkBuddy-app.exe",
-                                          filetypes=[("WorkBuddy", "*.exe")])
-        if path:
-            self.exe.set(path)
-
-    def browse_dir(self):
-        path = filedialog.askdirectory(parent=self, mustexist=True)
-        if path:
-            self.directory.set(path)
-
-    def config_dir(self):
-        path = Path(self.directory.get().strip())
-        if not path.is_absolute() or not path.is_dir():
-            raise ValueError("请选择已存在的 CLI 配置目录。")
-        return path
-
-    def command(self):
-        return [node(self.app.node_path.get().strip()), str(self.entry())]
-
-    def fetch(self):
-        command, directory = self.command(), self.config_dir()
-        def done(result):
-            if command == self.command() and directory == self.config_dir():
-                self.options.update_models(result)
-        selected = self.model.get().strip()
-        self.app.run("正在查询内置 CLI 模型…", lambda: query_models(command, directory, selected), done)
-
-    def refresh_path(self, *_):
-        self.models.configure(values=())
-        self.state_label.configure(text="内置 CLI 状态待检测")
-        try:
-            text = str(self.entry())
-        except ValueError as exc:
-            text = str(exc)
-        self.path_label.configure(text=text)
-
-    def entry(self):
-        exe = Path(self.exe.get().strip())
-        if not exe.is_absolute() or exe.name.lower() not in ("workbuddy.exe", "workbuddy-app.exe") or not exe.is_file():
-            raise ValueError("请选择 WorkBuddy.exe 或 WorkBuddy-app.exe。")
-        return workbuddy_entry(exe)
-
-    def load(self, data):
-        default = Path(os.getenv("ProgramFiles", "C:/Program Files")) / "WorkBuddy/WorkBuddy.exe"
-        cfg = data.get(self.key, {})
-        self.exe.set(cfg.get("exe") or (str(default) if default.is_file() else ""))
-        self.enabled.set(cfg.get("enabled", False))
-        self.directory.set(cfg.get("configDir") or str(Path.home()/".workbuddy"))
-        self.model.set(cfg.get("defaultModel", ""))
-        self.options.load(cfg)
-        self.initial = self.snapshot()
-
-    def snapshot(self):
-        return self.enabled.get(), self.exe.get().strip(), self.directory.get().strip(), self.model.get().strip()
-
-    def apply(self, data):
-        enabled, exe, directory, model = self.snapshot()
-        if enabled:
-            self.command()
-            self.config_dir()
-        self.options.apply(data.setdefault(self.key, {}))
-        if self.initial != self.snapshot():
-            data.setdefault(self.key, {}).update(enabled=enabled, exe=exe, configDir=directory, defaultModel=model)
-
-    def check(self, action="status"):
-        if self.app.busy:
-            return
-        command, directory = self.command(), self.config_dir()
-        if action == "logout" and not messagebox.askyesno(
-            "退出内置 CLI 账号",
-            "将先停止当前配置的空闲服务，再通过 WorkBuddy 内置 CLI 退出账号。\n"
-            "这可能同时退出共享登录状态的 CodeBuddy。正在执行委派时会取消退出。\n\n确定继续？",
-            parent=self, default="no"
-        ):
-            return
-        method = "external" if self.site.current() == 1 else "internal"
-        self.cancel.clear()
-        self.state_label.configure(text="正在查询内置 CLI…")
-        if action == "login":
-            self.cancel_btn.pack(side="left", padx=6)
-
-        def finish():
-            self.cancel_btn.pack_forget()
-            self.state_label.configure(text="内置 CLI 状态未确认")
-
-        def done(state):
-            finish()
-            if state is None or self.cancel.is_set():
-                self.app.status.set("已取消等待。")
-                return
-            if command != self.command() or directory != self.config_dir():
-                self.app.status.set("路径已变更，请刷新。")
-                return
-            status = "已登录" if state["authenticated"] else "未登录"
-            self.state_label.configure(text="内置 CLI 报告" + status)
-            if action == "logout":
-                self.models.configure(values=())
-                self.app.status.set("内置 CLI 已确认未登录，可重新登录。")
-            elif state["authenticated"]:
-                self.app.status.set("若委派提示认证失败，请退出内置 CLI 账号后重新登录。")
-            else:
-                self.app.status.set("请点击内置 CLI 登录。")
-
-        progress = "正在退出内置 CLI 账号并复核状态…" if action == "logout" else "正在查询内置 CLI 账号…"
-        self.app.run(progress,
-                     lambda: account_request(command, action, method, self.cancel, directory=directory), done, on_error=finish)
-
-
-ADAPTERS = (CodeBuddyPage, WorkBuddyPage)
 
 
 class Settings(tk.Tk):
@@ -686,26 +62,119 @@ class Settings(tk.Tk):
         s.map("TButton", background=[("active", "#dce8fb")])
         s.configure("Save.TButton", background=BLUE, foreground="white", padding=(19, 8))
         s.map("Save.TButton", background=[("active", "#104394")])
-        s.configure("TNotebook", background=PAPER, borderwidth=0)
-        s.configure("TNotebook.Tab", padding=(18, 9), font=(FONT, 12, "bold"))
-        s.map("TNotebook.Tab", background=[("selected","white"),("!selected",PAPER)],
-              foreground=[("selected",BLUE),("!selected",MUTED)])
+        s.configure("Heading.TLabel", font=(FONT, 14, "bold"))
+        s.configure("TRadiobutton", background="white", foreground=INK, font=(FONT, 11))
+        s.configure("Treeview", font=(FONT, 10), rowheight=round(self.winfo_fpixels("1i") * .32),
+                    background="white", fieldbackground="white", foreground=INK)
+        s.configure("Treeview.Heading", font=(FONT, 10, "bold"), padding=6, background=PAPER, foreground=MUTED)
+        s.map("Treeview", background=[("selected", "#e1edff")], foreground=[("selected", "#123d80")])
+        for name, bg, fg in [("Nav.TButton", PAPER, INK), ("Active.TButton", "#dceaff", BLUE)]:
+            s.configure(name, padding=(12, 10), anchor="w", font=(FONT, 11, "bold"), background=bg, foreground=fg)
         head = tk.Frame(self, bg=PAPER)
         head.pack(fill="x", padx=22, pady=(18, 12))
         tk.Label(head, text="Agent Baton", font=(FONT, 21, "bold"), fg=INK, bg=PAPER).pack(side="left")
         tk.Label(head, text="MCP 配置", fg=BLUE, bg=PAPER).pack(side="left", padx=12)
-        tk.Label(head, text="package.json", font=("Consolas", 10), fg=MUTED, bg=PAPER).pack(side="right")
+        self.dirty = tk.Label(head, font=(FONT, 10), fg=MUTED, bg=PAPER)
+        self.dirty.pack(side="right")
         self.status = tk.StringVar(self)
         self.jobs = queue.Queue()
         self.busy = False
-        self.tabs = ttk.Notebook(self)
-        self.tabs.pack(fill="both", expand=True, padx=22)
+        body = tk.Frame(self, bg=PAPER)
+        body.pack(fill="both", expand=True, padx=22)
+        self.sidebar = tk.Frame(body, bg=PAPER)
+        self.sidebar.pack(side="left", fill="y", padx=(0, 16))
+        viewport = ttk.Frame(body)
+        viewport.pack(side="left", fill="both", expand=True)
+        viewport.rowconfigure(0, weight=1)
+        viewport.columnconfigure(0, weight=1)
+        self.canvas = tk.Canvas(viewport, bg="white", highlightthickness=0, width=1, height=1)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.vertical = ttk.Scrollbar(viewport, command=self.canvas.yview)
+        self.horizontal = ttk.Scrollbar(viewport, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(yscrollcommand=self.vertical.set, xscrollcommand=self.horizontal.set)
+        self.tabs = ttk.Frame(self.canvas)
+        self.panel = self.canvas.create_window(0, 0, window=self.tabs, anchor="nw")
+        self.canvas.bind("<Configure>", self.resize_page)
+        self.tabs.bind("<Configure>", self.resize_page)
+        self.bind("<MouseWheel>", self.scroll)
+        self.active = None
+        self.nav = {}
         self.node_path = tk.StringVar(self)
         self.pages = [cls(self) for cls in ADAPTERS]
+        self.data = DataPage(self)
+        general = self.build_general()
+        routing = self.build_routing()
+        wait = self.build_wait()
+        self.group("环境", [("常规与接入", general), ("数据与清理", self.data)])
+        self.group("助手", [(p.title, p) for p in self.pages])
+        self.group("委派", [("路由与权限", routing), ("等待与汇报", wait)])
+        self.build_footer(body)
+        self.bind("<Control-s>", lambda e: self.save())
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.read()
+        self.show(general)
+        self.after(100, self.poll)
+        self.update_idletasks()
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        scale = self.winfo_fpixels("1i") / 96
+        w, h = min(sw-32, round(1060*scale)), min(sh-88, round(780*scale))
+        self.minsize(min(820, w), min(570, h))
+        self.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h-45)//2)}")
+        self.deiconify()
+        self.check_account()
+
+    def check_account(self):
         for page in self.pages:
-            self.tabs.add(page, text=page.title)
+            if hasattr(page, "account") and page.enabled.get() and resolve(page.entry.get()).is_file():
+                try:
+                    page.account()
+                except ValueError as exc:
+                    self.status.set(str(exc))
+
+    def group(self, name, pages):
+        tk.Label(self.sidebar, text=name, bg=PAPER, fg=MUTED, font=(FONT, 10)).pack(anchor="w", padx=10, pady=(16, 5))
+        for title, page in pages:
+            button = ttk.Button(self.sidebar, text=title, style="Nav.TButton", command=lambda p=page: self.show(p))
+            button.pack(fill="x", pady=2)
+            self.nav[page] = button
+
+    def show(self, page):
+        if self.active:
+            self.active.pack_forget()
+            self.nav[self.active].configure(style="Nav.TButton")
+        self.active = page
+        self.nav[page].configure(style="Active.TButton")
+        if page is self.data:
+            page.refresh()
+        page.pack(fill="both", expand=True)
+        self.canvas.yview_moveto(0)
+        self.canvas.xview_moveto(0)
+        self.after_idle(self.resize_page)
+
+    def resize_page(self, *_):
+        viewport = self.canvas.master
+        width, height = viewport.winfo_width(), viewport.winfo_height()
+        content_w, content_h = self.tabs.winfo_reqwidth(), self.tabs.winfo_reqheight()
+        if content_h > height or (content_w > width and content_h > height - self.horizontal.winfo_reqheight()):
+            self.vertical.grid(row=0, column=1, sticky="ns")
+            width -= self.vertical.winfo_reqwidth()
+        else:
+            self.vertical.grid_remove()
+        if content_w > width:
+            self.horizontal.grid(row=1, column=0, sticky="ew")
+            height -= self.horizontal.winfo_reqheight()
+        else:
+            self.horizontal.grid_remove()
+        width, height = max(width, content_w), max(height, content_h)
+        self.canvas.itemconfigure(self.panel, width=width, height=height)
+        self.canvas.configure(scrollregion=(0, 0, width, height))
+
+    def scroll(self, event):
+        if not isinstance(event.widget, (ttk.Treeview, ttk.Combobox, ttk.Spinbox)):
+            self.canvas.yview_scroll(-int(event.delta / 120), "units")
+
+    def build_routing(self):
         routing = ttk.Frame(self.tabs, padding=24)
-        self.tabs.add(routing, text="委派设置")
         self.orders = {
             "自动（优先已启用的 CodeBuddy）": [],
             "WorkBuddy → CodeBuddy": ["workbuddy", "codebuddy"],
@@ -741,8 +210,10 @@ class Settings(tk.Tk):
         self.dialogs = tk.BooleanVar(self)
         ttk.Checkbutton(routing, text="需要人工确认时弹窗（所有助手，关闭后使用 approve.cmd）",
                         variable=self.dialogs).pack(anchor="w", pady=8)
+        return routing
+
+    def build_wait(self):
         wait = ttk.Frame(self.tabs, padding=24)
-        self.tabs.add(wait, text="委派等待")
         self.wait_fields = dict(minutes=tk.StringVar(self), progressMinutes=tk.StringVar(self),
                                 autoRenew=tk.BooleanVar(self), duringApproval=tk.BooleanVar(self))
         self.wait_mode = tk.StringVar(self)
@@ -768,15 +239,12 @@ class Settings(tk.Tk):
                     "静默模式会建议 Codex 延长外层等待。客户端仍可能提前唤醒主助手。",
                     "请在“常规与接入”检查 Codex 工具超时。空闲退出时间仅影响没有任务的宿主。"]:
             label(wait, tip, True).pack(anchor="w", pady=5)
+        return wait
+
+    def build_general(self):
         general = ttk.Frame(self.tabs, padding=24)
-        self.tabs.add(general, text="常规与接入")
         self.idle = tk.StringVar(self)
-        label(general, "空闲退出时间（分钟）").pack(anchor="w")
-        ttk.Spinbox(general, textvariable=self.idle, from_=1, to=525600, width=12).pack(anchor="w", pady=8)
-        label(general, "从上次调用结束计时。执行中或待审批时不会退出。网页操作不重置计时。", True).pack(anchor="w")
-        ttk.Button(general, text="停止空闲服务", command=self.stop).pack(anchor="w", pady=12)
-        ttk.Separator(general).pack(fill="x", pady=12)
-        label(general, "Codex 接入").pack(anchor="w")
+        ttk.Label(general, text="Codex 接入", style="Heading.TLabel").pack(anchor="w")
         row = ttk.Frame(general)
         row.pack(fill="x", pady=8)
         label(row, "Node.js  ").pack(side="left")
@@ -793,28 +261,21 @@ class Settings(tk.Tk):
         ttk.Separator(general).pack(fill="x", pady=12)
         label(general, "可选技能 · 使用 MCP 无需安装。安装后可在其他项目中按名称选用 agent-baton。", True).pack(anchor="w")
         ttk.Button(general, text="安装或更新用户技能", command=self.install_skill).pack(anchor="w", pady=6)
+        ttk.Separator(general).pack(fill="x", pady=12)
+        label(general, "空闲退出时间（分钟）").pack(anchor="w")
+        ttk.Spinbox(general, textvariable=self.idle, from_=1, to=525600, width=12).pack(anchor="w", pady=8)
+        label(general, "从上次调用结束计时。执行中或待审批时不会退出。网页操作不重置计时。", True).pack(anchor="w")
+        ttk.Button(general, text="停止空闲服务", command=self.stop).pack(anchor="w", pady=12)
+        return general
+
+    def build_footer(self, body):
         bottom = tk.Frame(self, bg=PAPER)
-        bottom.pack(fill="x", padx=22, pady=16)
+        bottom.pack(fill="x", padx=22, pady=16, before=body)
         self.save_btn = ttk.Button(bottom, text="保存配置", style="Save.TButton", command=self.save)
         self.save_btn.pack(side="right")
         ttk.Button(bottom, text="重新加载", command=self.reload).pack(side="right", padx=10)
         tk.Label(bottom, textvariable=self.status, bg=PAPER, fg=MUTED, font=(FONT, 10),
                  justify="left", wraplength=510).pack(side="left")
-        self.bind("<Control-s>", lambda e: self.save())
-        self.protocol("WM_DELETE_WINDOW", self.close)
-        self.read()
-        self.after(100, self.poll)
-        self.update_idletasks()
-        w, h = max(self.winfo_reqwidth()+24, 960), max(self.winfo_reqheight()+30, 705)
-        self.minsize(self.winfo_reqwidth(), self.winfo_reqheight())
-        self.geometry(f"{w}x{h}+{max(0,(self.winfo_screenwidth()-w)//2)}+{max(0,(self.winfo_screenheight()-h-45)//2)}")
-        self.deiconify()
-        for page in self.pages:
-            if hasattr(page, "account") and page.enabled.get() and resolve(page.entry.get()).is_file():
-                try:
-                    page.account()
-                except ValueError as exc:
-                    self.status.set(str(exc))
 
     def report_callback_exception(self, exc, value, tb):
         messagebox.showerror("操作未完成", str(value), parent=self)
@@ -837,6 +298,7 @@ class Settings(tk.Tk):
         raw = CONFIG.read_bytes()
         doc = json.loads(raw.decode("utf-8-sig"))
         settings = doc.get("baton", {})
+        self.data.load(settings)
         self.node_path.set(settings.get("nodePath", ""))
         policy = settings.get("routing", {})
         priority = policy.get("priority", [])
@@ -863,7 +325,7 @@ class Settings(tk.Tk):
         self.baseline = self.snapshot()
 
     def snapshot(self):
-        values = [self.idle.get(), self.node_path.get(), self.order.get(),
+        values = [self.data.location.get(), self.idle.get(), self.node_path.get(), self.order.get(),
                   self.fallback.get(), self.match.get(), self.ambiguity.get(), self.permission.get(), self.dialogs.get()]
         values.append(self.wait_mode.get())
         values.extend(v.get() for v in self.wait_fields.values())
@@ -884,9 +346,7 @@ class Settings(tk.Tk):
     def reload(self):
         if not self.busy and self.discard():
             self.read()
-            for page in self.pages:
-                if hasattr(page, "account") and page.enabled.get():
-                    page.account()
+            self.check_account()
 
     def save(self):
         if self.busy:
@@ -928,6 +388,14 @@ class Settings(tk.Tk):
             data.pop("nodePath", None)
         for page in self.pages:
             page.apply(data)
+        self.data.apply(data)
+        if data.get("dataDir", "") != self.data.original:
+            old = self.data.original or str(Path.home() / ".agent-baton")
+            new = self.data.target()
+            if not messagebox.askyesno("切换数据目录", f"原目录  {old}\n新目录  {new}\n\n"
+                    "请先结束已有任务。重启 MCP 后使用新目录，原目录中的历史、备份和密码不会移动或删除。"
+                    "已有密码文件仍按原路径使用。\n\n确认保存？", parent=self, default="no"):
+                return
         save_document(CONFIG, self.raw, doc)
         self.read()
         self.status.set("已保存。旧服务仍用原密码。请先处理已有任务，再重启 MCP，使用新网页地址。")
@@ -1011,7 +479,9 @@ class Settings(tk.Tk):
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
-        self.after(100, self.poll)
+        self.after(250, self.poll)
+        changed = self.snapshot() != self.baseline
+        self.dirty.configure(text="有未保存的更改" if changed else "无待保存的更改", fg=BLUE if changed else MUTED)
         try:
             done, data, error = self.jobs.get_nowait()
         except queue.Empty:

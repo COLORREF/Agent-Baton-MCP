@@ -6,12 +6,13 @@ import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {CodeBuddy} from './codebuddy.mjs'
-import {root,currentHost,dir,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
+import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
 import {WorkBuddy} from './workbuddy.mjs'
 import {askOnce} from './dialog.mjs'
 
-const {pipe,sign}=currentHost
+const {pipe}=currentHost
+let sign
 const key=(harness,id)=>JSON.stringify([harness,id])
 const projects=new Map(),runs=new Map(),active=new Map(),busy=new Set()
 const events=new EventEmitter()
@@ -281,7 +282,9 @@ async function close(){
   process.exit()
 }
 server.on('error',()=>process.exit(1))
+if(process.platform!=='win32')sign=initHost()
 server.listen(pipe,()=>{
+  if(process.platform==='win32')sign=initHost()
   if(fs.existsSync(journal)){
     for(const r of JSON.parse(fs.readFileSync(journal,'utf8'))){
       if(r.state==='needs_input')markPending(r.run_id,false)
