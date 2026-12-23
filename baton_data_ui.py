@@ -2,6 +2,7 @@
 from datetime import datetime
 import os
 import tkinter as tk
+from baton_widgets import Hint
 from tkinter import filedialog, messagebox, ttk
 
 import baton_storage as storage
@@ -28,8 +29,8 @@ class DataPage(ttk.Frame):
         ttk.Button(row, text="恢复默认路径", command=lambda: self.location.set(str(storage.default_root()))).pack(side="right")
         ttk.Button(row, text="选择目录…", command=self.choose).pack(side="right", padx=6)
         ttk.Entry(self, textvariable=self.location).pack(fill="x", pady=(8, 4))
-        self.hint = ttk.Label(self, style="Hint.TLabel", wraplength=710)
-        self.hint.pack(anchor="w")
+        self.hint = Hint(self)
+        self.hint.pack(fill="x")
         self.show_default = tk.BooleanVar(self)
         self.default_toggle = ttk.Checkbutton(self, text="查看默认目录中的旧数据（不改变配置）",
                                               variable=self.show_default, command=self.refresh)
@@ -57,16 +58,16 @@ class DataPage(ttk.Frame):
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(side="left", fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.selection)
-        self.detail = ttk.Label(self, style="Hint.TLabel", wraplength=710, justify="left")
-        self.detail.pack(anchor="w", pady=4)
+        self.detail = Hint(self)
+        self.detail.pack(fill="x", pady=4)
         self.actions = ttk.Frame(self)
         self.actions.pack(fill="x", pady=5)
         self.empty = ttk.Button(self.actions, text="选中无任务记录", command=self.select_empty)
         self.archive = ttk.Button(self.actions, text="移入回收站…", command=lambda: self.confirm("archive"))
         self.restore = ttk.Button(self.actions, text="恢复选中项…", command=lambda: self.confirm("restore"))
         self.purge = ttk.Button(self.actions, text="永久删除选中项…", command=lambda: self.confirm("purge"))
-        self.note = ttk.Label(self, style="Hint.TLabel", wraplength=710, justify="left")
-        self.note.pack(anchor="w", pady=(4, 0))
+        self.note = Hint(self)
+        self.note.pack(fill="x", pady=(4, 0))
 
     def load(self, settings):
         self.original = settings.get("dataDir", "")
@@ -96,7 +97,7 @@ class DataPage(ttk.Frame):
             changed = True
         text = ("路径待保存 · 下方清理范围不随输入改变。切换后历史分开存放，不迁移旧文件。"
                 if changed else "存放通信密钥、任务历史、CLI 查询目录和新建密码文件。请选项目之外的个人专用目录。")
-        self.hint.configure(text=text)
+        self.hint.set_text(text)
 
     def choose(self):
         path = filedialog.askdirectory(parent=self, title="选择个人专用的数据目录")
@@ -115,7 +116,7 @@ class DataPage(ttk.Frame):
             self.items = storage.inventory(self.root)
         except (OSError, ValueError) as exc:
             self.render()
-            self.detail.configure(text=f"无法检查目录 · {exc}")
+            self.detail.set_text(f"无法检查目录 · {exc}")
             return
         self.render()
 
@@ -135,7 +136,7 @@ class DataPage(ttk.Frame):
             w.pack_forget()
         for w in ((self.empty, self.archive), (self.restore, self.purge), ())[mode]:
             w.pack(side="left", padx=(0, 8))
-        self.note.configure(text=[
+        self.note.set_text([
             "密钥用于本机通信，可重新生成。每组配置独立保存历史。按 Ctrl 多选，移入回收站后 MCP 将看不到这些历史。",
             "回收站位于本目录的 trash 下，仍占用磁盘。恢复不会覆盖新记录。永久删除后无法撤销。",
             "密码、备份、审批定位、异常和未知文件均不参与清理。CLI 账号、项目源码和 Codex 配置由各自管理。"
@@ -156,7 +157,7 @@ class DataPage(ttk.Frame):
             text = str(items[0].path)
         elif items:
             text = f"{self.root}  ·  已选 {len(items)} 项 · {sum(i.count for i in items)} 条任务 · {size_text(sum(i.size for i in items))}"
-        self.detail.configure(text=text)
+        self.detail.set_text(text)
 
     def empty_ids(self):
         return [key for key, i in self.visible.items() if i.movable and not i.count and not i.archived]

@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$helpers = 'baton_codex.py','baton_cli.py','baton_adapters.py','baton_storage.py','baton_data_ui.py'
+$helpers = 'baton_widgets.py','baton_codex.py','baton_cli.py','baton_adapters.py','baton_storage.py','baton_data_ui.py'
 $files = 'src','src/node.cmd','baton.cmd','SKILL.md','AgentBaton.pyw','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist')
 $target = Join-Path $dist.FullName 'agent-baton-source.zip'

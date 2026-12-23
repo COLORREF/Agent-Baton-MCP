@@ -6,6 +6,16 @@ import unittest
 from unittest.mock import patch
 
 
+from baton_widgets import wrap_text
+
+
+class Wrapping(unittest.TestCase):
+    def test_punctuation_and_words(self):
+        self.assertEqual(wrap_text("请选择目录。", 5, len), "请选择目\n录。")
+        self.assertEqual(wrap_text("更新后重启 Codex。", 9, len), "更新后重启\nCodex。")
+        self.assertEqual(wrap_text("第一行\n第二行", 10, len), "第一行\n第二行")
+
+
 @unittest.skipUnless(os.name == "nt", "Windows Tk layout")
 class SettingsLayout(unittest.TestCase):
     def test_initial_map_and_navigation_without_resize(self):
@@ -24,11 +34,19 @@ class SettingsLayout(unittest.TestCase):
             try:
                 app.update()
                 self.assertTrue(app.active.winfo_viewable())
+                app.status.set("接入已更新。请先处理已有任务，再重启 Codex。")
+                app.update()
+                self.assertEqual(app.status_hint.cget("text"), app.status.get())
                 for page, button in app.nav.items():
                     button.invoke()
                     app.update()
                     self.assertTrue(page.winfo_viewable(), button.cget("text"))
                     self.assertGreater(page.winfo_width(), 1)
+                    if page is app.pages[0]:
+                        self.assertEqual(page.options.hint.winfo_rootx(), page.models.winfo_rootx())
+                app.show(app.data)
+                app.update()
+                self.assertEqual(app.data.hint.cget("text"), app.data.hint.source)
                 app.geometry("820x570")
                 app.update()
                 self.assertTrue(app.active.winfo_viewable())

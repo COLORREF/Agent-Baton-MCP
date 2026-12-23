@@ -5,6 +5,7 @@ import re
 import tempfile
 import threading
 import tkinter as tk
+from baton_widgets import Hint
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from baton_cli import ROOT, resolve, node, query_models, account_request
@@ -12,7 +13,7 @@ from baton_storage import check_folder
 
 
 def label(parent, text, hint=False):
-    return ttk.Label(parent, text=text, style="Hint.TLabel" if hint else "TLabel")
+    return Hint(parent, text) if hint else ttk.Label(parent, text=text)
 
 
 class ModelOptions(ttk.Frame):
@@ -24,15 +25,16 @@ class ModelOptions(ttk.Frame):
         page.window = tk.StringVar(page, "default")
         row = ttk.Frame(self)
         row.pack(fill="x")
-        label(row, "思考等级  ").pack(side="left")
+        if page.key != "codebuddy":
+            label(row, "思考等级  ").pack(side="left")
         self.level = ttk.Combobox(row, textvariable=page.effort, width=13, state="readonly")
         self.level.pack(side="left")
         label(row, "    上下文  ").pack(side="left")
         self.size = ttk.Combobox(row, textvariable=page.window, width=14)
         self.size.pack(side="left")
-        label(row, "  default 原生 · highest 最高 · lowest 最低", True).pack(side="left")
+        ttk.Label(row, text="  default 原生 · highest 最高 · lowest 最低", style="Hint.TLabel").pack(side="left")
         self.hint = label(self, "", True)
-        self.hint.pack(anchor="w")
+        self.hint.pack(fill="x")
         page.model.trace_add("write", self.refresh)
         self.refresh()
 
@@ -48,7 +50,7 @@ class ModelOptions(ttk.Frame):
         limit = model.get("max_input_tokens") or "未知"
         current = caps.get("context_window") or "未确认"
         suffix = "请重新选择思考等级" if self.page.effort.get() not in base + levels else "可输入 1M，发送前校验"
-        self.hint.configure(text=f"标称输入上限 {limit} · 探测窗口 {current} · {suffix}")
+        self.hint.set_text(f"标称输入上限 {limit} · 探测窗口 {current} · {suffix}")
 
     def update_models(self, result):
         self.info = result
@@ -105,18 +107,19 @@ class CodeBuddyPage(ttk.Frame):
         label(self, "CLI 入口").grid(row=2, column=0, sticky="w", padx=(0, 18))
         ttk.Entry(self, textvariable=self.entry).grid(row=2, column=1, sticky="ew", pady=(17, 4))
         ttk.Button(self, text="浏览…", command=self.browse).grid(row=2, column=2, padx=(12, 0), sticky="e")
-        label(self, "选择官方完整版的 bin/codebuddy 文件。请只使用可信来源。", True).grid(row=3, column=1, columnspan=2, sticky="w")
+        label(self, "选择官方完整版的 bin/codebuddy 文件。请只使用可信来源。", True).grid(row=3, column=1, columnspan=2, sticky="ew")
         label(self, "默认模型").grid(row=4, column=0, sticky="w")
         self.models = ttk.Combobox(self, textvariable=self.model)
         self.models.grid(row=4, column=1, sticky="ew", pady=(15, 4))
         self.refresh = ttk.Button(self, text="获取模型", command=self.fetch)
         self.refresh.grid(row=4, column=2, sticky="e")
-        label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=5, column=1, columnspan=2, sticky="w")
+        label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=5, column=1, columnspan=2, sticky="ew")
         self.options = ModelOptions(self)
-        self.options.grid(row=6, column=0, columnspan=3, sticky="ew", pady=8)
+        label(self, "思考等级").grid(row=6, column=0, sticky="nw", pady=(16, 0))
+        self.options.grid(row=6, column=1, columnspan=2, sticky="ew", pady=8)
         label(self, "启动选项").grid(row=7, column=0, sticky="w")
         opts = ttk.Frame(self)
-        opts.grid(row=7, column=1, columnspan=2, sticky="w")
+        opts.grid(row=7, column=1, columnspan=2, sticky="ew")
         ttk.Checkbutton(opts, text="自动打开网页", variable=self.web).pack(side="left")
         ttk.Checkbutton(opts, text="显示状态控制台（不显示密码）", variable=self.console).pack(side="left", padx=24)
         label(self, "网页密码").grid(row=8, column=0, sticky="w")
@@ -130,7 +133,7 @@ class CodeBuddyPage(ttk.Frame):
         self.pick = ttk.Button(self, text="选择文件…", command=self.password_file)
         self.pick.grid(row=9, column=2, sticky="e")
         self.hint = label(self, "", True)
-        self.hint.grid(row=10, column=1, columnspan=2, sticky="w", pady=6)
+        self.hint.grid(row=10, column=1, columnspan=2, sticky="ew", pady=6)
 
     def sync(self, event=None):
         idx = self.modes.index(self.mode.get())
@@ -141,7 +144,7 @@ class CodeBuddyPage(ttk.Frame):
         self.create.grid() if idx == 1 else self.create.grid_remove()
         self.pick.grid() if idx in (1, 3) else self.pick.grid_remove()
         self.ref.grid() if idx else self.ref.grid_remove()
-        self.hint.configure(text=("临时密码由服务生成。请用自动打开的页面或 baton_open 登录。",
+        self.hint.set_text(("临时密码由服务生成。请用自动打开的页面或 baton_open 登录。",
                                   "选择已有的单行密码文件。只保存路径，不读取内容。",
                                   "只填环境变量名，例如 BATON_WEB_PASSWORD，不要填密码。",
                                   "16–256 位，明文存入 package.json。请勿提交或分享此文件。")[idx])
@@ -318,14 +321,13 @@ class WorkBuddyPage(ttk.Frame):
         ttk.Entry(row, textvariable=self.exe).pack(side="left", expand=True, fill="x")
         ttk.Button(row, text="浏览…", command=self.browse).pack(side="left", padx=6)
         self.path_label = label(self, "", True)
-        self.path_label.configure(wraplength=800)
-        self.path_label.pack(anchor="w")
+        self.path_label.pack(fill="x")
         row = ttk.Frame(self)
         row.pack(fill="x", pady=(12, 0))
         label(row, "CLI 配置目录  ").pack(side="left")
         ttk.Combobox(row, textvariable=self.directory, values=[str(Path.home()/v) for v in (".workbuddy", ".codebuddy")]).pack(side="left", expand=True, fill="x")
         ttk.Button(row, text="浏览…", command=self.browse_dir).pack(side="left", padx=6)
-        label(self, "登录、模型查询和会话存储共用此目录。委派项目由调用时的 cwd 指定。", True).pack(anchor="w")
+        label(self, "登录、模型查询和会话存储共用此目录。委派项目由调用时的 cwd 指定。", True).pack(fill="x")
         row = ttk.Frame(self)
         row.pack(fill="x", pady=(12, 0))
         label(row, "默认模型 ID   ").pack(side="left")
@@ -346,8 +348,8 @@ class WorkBuddyPage(ttk.Frame):
         ttk.Button(bar, text="退出内置 CLI 账号", command=lambda: self.check("logout")).pack(side="left", padx=6)
         self.cancel_btn = ttk.Button(bar, text="取消等待", command=self.cancel.set)
         ttk.Button(bar, text="桌面端登录说明", command=self.instructions).pack(side="right")
-        label(self, "若显示已登录但委派提示认证失败，请先退出内置 CLI 账号，再重新登录。", True).pack(anchor="w", pady=(16, 4))
-        label(self, "CLI 可能与 CodeBuddy 共享账号。默认模型留空沿用原生设置，暂不支持桌面同步。", True).pack(anchor="w")
+        label(self, "若显示已登录但委派提示认证失败，请先退出内置 CLI 账号，再重新登录。", True).pack(fill="x", pady=(16, 4))
+        label(self, "CLI 可能与 CodeBuddy 共享账号。默认模型留空沿用原生设置，暂不支持桌面同步。", True).pack(fill="x")
         self.directory.trace_add("write", self.refresh_path)
         self.exe.trace_add("write", self.refresh_path)
         app.node_path.trace_add("write", self.refresh_path)
@@ -390,7 +392,7 @@ class WorkBuddyPage(ttk.Frame):
             text = str(self.entry())
         except ValueError as exc:
             text = str(exc)
-        self.path_label.configure(text=text)
+        self.path_label.set_text(text)
 
     def entry(self):
         exe = Path(self.exe.get().strip())

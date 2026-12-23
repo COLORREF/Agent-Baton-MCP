@@ -6,6 +6,7 @@ from pathlib import Path
 import queue
 import threading
 import tkinter as tk
+from baton_widgets import Hint
 from tkinter import filedialog, messagebox, ttk
 
 import baton_codex as codex
@@ -198,7 +199,7 @@ class Settings(tk.Tk):
         self.fallback = tk.BooleanVar(self)
         ttk.Checkbutton(routing, text="默认 CLI 不可用或没有匹配模型时，自动尝试下一项",
                         variable=self.fallback).pack(anchor="w", pady=6)
-        label(routing, "仅限未指定助手的新任务。顺延可能使用另一账号及额度。已发送的任务不会重发。", True).pack(anchor="w")
+        label(routing, "仅限未指定助手的新任务。顺延可能使用另一账号及额度。已发送的任务不会重发。", True).pack(fill="x")
         ttk.Separator(routing).pack(fill="x", pady=18)
         label(routing, "模型匹配方式").pack(anchor="w")
         self.match = ttk.Combobox(routing, state="readonly", width=42,
@@ -208,7 +209,7 @@ class Settings(tk.Tk):
         self.ambiguity = ttk.Combobox(routing, state="readonly", width=42,
                                       values=("询问用户", "优先匹配的默认模型，否则询问"))
         self.ambiguity.pack(anchor="w", pady=8)
-        label(routing, "未指定模型时沿用对应助手的默认设置。续聊保留原助手和会话模型。", True).pack(anchor="w")
+        label(routing, "未指定模型时沿用对应助手的默认设置。续聊保留原助手和会话模型。", True).pack(fill="x")
         ttk.Separator(routing).pack(fill="x", pady=14)
         label(routing, "CodeBuddy 新会话权限").pack(anchor="w")
         self.permissions = {
@@ -218,7 +219,7 @@ class Settings(tk.Tk):
         }
         self.permission = ttk.Combobox(routing, values=list(self.permissions), state="readonly", width=46)
         self.permission.pack(anchor="w", pady=6)
-        label(routing, "auto 可能自动执行命令和写入文件。仅在可信项目启用，实际行为由 CodeBuddy 决定。", True).pack(anchor="w")
+        label(routing, "auto 可能自动执行命令和写入文件。仅在可信项目启用，实际行为由 CodeBuddy 决定。", True).pack(fill="x")
         self.dialogs = tk.BooleanVar(self)
         ttk.Checkbutton(routing, text="需要人工确认时弹窗（所有助手，关闭后使用 approve.cmd）",
                         variable=self.dialogs).pack(anchor="w", pady=8)
@@ -250,7 +251,7 @@ class Settings(tk.Tk):
         for tip in ["MCP 单次调用最长 59 分钟。到达上限或汇报进度后，需要主助手继续调用 baton_wait。",
                     "静默模式会建议 Codex 延长外层等待。客户端仍可能提前唤醒主助手。",
                     "请在“常规与接入”检查 Codex 工具超时。空闲退出时间仅影响没有任务的宿主。"]:
-            label(wait, tip, True).pack(anchor="w", pady=5)
+            label(wait, tip, True).pack(fill="x", pady=5)
         return wait
 
     def build_general(self):
@@ -262,21 +263,30 @@ class Settings(tk.Tk):
         label(row, "Node.js  ").pack(side="left")
         ttk.Entry(row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
-        label(general, "选择 node.exe，留空时依次查找本地 runtime 和 PATH。环境变量 BATON_NODE 优先。", True).pack(anchor="w")
+        label(general, "选择 node.exe，留空时依次查找本地 runtime 和 PATH。环境变量 BATON_NODE 优先。", True).pack(fill="x")
         self.registration = label(general, "", True)
-        self.registration.configure(wraplength=770, justify="left")
-        self.registration.pack(anchor="w", pady=6)
+        self.registration.pack(fill="x", pady=6)
+        paths = ttk.Frame(general)
+        paths.pack(fill="x")
+        paths.columnconfigure(1, weight=1)
+        self.path_rows = paths
+        self.paths = []
+        for i, title in enumerate(("Node.js", "入口")):
+            ttk.Label(paths, text=title, style="Hint.TLabel").grid(row=i, column=0, sticky="nw", padx=(0, 12))
+            value = Hint(paths)
+            value.grid(row=i, column=1, sticky="ew")
+            self.paths.append(value)
         row = ttk.Frame(general)
         row.pack(anchor="w")
         for title, action in [("检测接入", self.detect), ("更新 Codex 接入", self.install), ("复制接入配置", self.copy_toml)]:
             ttk.Button(row, text=title, command=action).pack(side="left", padx=4)
         ttk.Separator(general).pack(fill="x", pady=12)
-        label(general, "可选技能 · 使用 MCP 无需安装。安装后可在其他项目中按名称选用 agent-baton。", True).pack(anchor="w")
+        label(general, "可选技能 · 使用 MCP 无需安装。安装后可在其他项目中按名称选用 agent-baton。", True).pack(fill="x")
         ttk.Button(general, text="安装或更新用户技能", command=self.install_skill).pack(anchor="w", pady=6)
         ttk.Separator(general).pack(fill="x", pady=12)
         label(general, "空闲退出时间（分钟）").pack(anchor="w")
         ttk.Spinbox(general, textvariable=self.idle, from_=1, to=525600, width=12).pack(anchor="w", pady=8)
-        label(general, "从上次调用结束计时。执行中或待审批时不会退出。网页操作不重置计时。", True).pack(anchor="w")
+        label(general, "从上次调用结束计时。执行中或待审批时不会退出。网页操作不重置计时。", True).pack(fill="x")
         ttk.Button(general, text="停止空闲服务", command=self.stop).pack(anchor="w", pady=12)
         return general
 
@@ -286,8 +296,9 @@ class Settings(tk.Tk):
         self.save_btn = ttk.Button(bottom, text="保存配置", style="Save.TButton", command=self.save)
         self.save_btn.pack(side="right")
         ttk.Button(bottom, text="重新加载", command=self.reload).pack(side="right", padx=10)
-        tk.Label(bottom, textvariable=self.status, bg=PAPER, fg=MUTED, font=(FONT, 10),
-                 justify="left", wraplength=510).pack(side="left")
+        self.status_hint = Hint(bottom, background=PAPER)
+        self.status_hint.pack(side="left", fill="x", expand=True)
+        self.status.trace_add("write", lambda *_: self.status_hint.set_text(self.status.get()))
 
     def report_callback_exception(self, exc, value, tb):
         messagebox.showerror("操作未完成", str(value), parent=self)
@@ -416,6 +427,7 @@ class Settings(tk.Tk):
         return codex.registration(node(self.node_path.get().strip()), ROOT / "src/server.mjs")
 
     def detect(self):
+        values = []
         path = codex.config_path()
         try:
             _, name, item = codex.inspect(path.read_bytes() if path.exists() else b"")
@@ -427,12 +439,19 @@ class Settings(tk.Tk):
                 if item.get("enabled") is False:
                     state += "（已禁用）"
                 args = item.get("args") or []
-                text = (f"{name} · {state} · tool_timeout_sec = {item.get('tool_timeout_sec', '未设置')}（建议 3600）\n"
-                        f"Node.js  {item.get('command', '未指定')}\n入口  {args[0] if args else '未指定'}"
-                        + ("  --long-wait" if "--long-wait" in args else ""))
+                timeout = item.get("tool_timeout_sec", "未设置")
+                text = f"{name} · {state} · tool_timeout_sec = {timeout}"
+                if timeout != 3600:
+                    text += "（建议 3600）"
+                values = [item.get("command") or "未指定", str(args[0] if args else "未指定")
+                          + ("  --long-wait" if "--long-wait" in args else "")]
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             text = f"检测失败，{exc}"
-        self.registration.configure(text=text)
+        self.registration.set_text(text)
+        for widget in self.path_rows.winfo_children():
+            widget.grid() if values else widget.grid_remove()
+        for field, value in zip(self.paths, values):
+            field.set_text(str(value))
 
     def install(self):
         if self.busy or self.snapshot() != self.baseline:
