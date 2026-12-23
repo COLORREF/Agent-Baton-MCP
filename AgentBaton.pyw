@@ -94,8 +94,12 @@ class Settings(tk.Tk):
         self.canvas.configure(yscrollcommand=self.vertical.set, xscrollcommand=self.horizontal.set)
         self.tabs = ttk.Frame(self.canvas)
         self.panel = self.canvas.create_window(0, 0, window=self.tabs, anchor="nw")
-        self.canvas.bind("<Configure>", self.resize_page)
-        self.tabs.bind("<Configure>", self.resize_page)
+        # Changing scrollbar geometry inside grid's Configure callback can
+        # interrupt the first layout before Tk maps the canvas on Windows.
+        self.layout_job = None
+        viewport.bind("<Configure>", self.schedule_layout)
+        viewport.bind("<Map>", self.schedule_layout)
+        self.tabs.bind("<Configure>", self.schedule_layout)
         self.bind("<MouseWheel>", self.scroll)
         self.active = None
         self.nav = {}
@@ -149,10 +153,18 @@ class Settings(tk.Tk):
         page.pack(fill="both", expand=True)
         self.canvas.yview_moveto(0)
         self.canvas.xview_moveto(0)
-        self.after_idle(self.resize_page)
+        self.schedule_layout()
 
-    def resize_page(self, *_):
+    def schedule_layout(self, *_):
+        if self.layout_job is not None:
+            self.after_cancel(self.layout_job)
+        self.layout_job = self.after_idle(self.resize_page)
+
+    def resize_page(self):
+        self.layout_job = None
         viewport = self.canvas.master
+        if not viewport.winfo_ismapped():
+            return
         width, height = viewport.winfo_width(), viewport.winfo_height()
         content_w, content_h = self.tabs.winfo_reqwidth(), self.tabs.winfo_reqheight()
         if content_h > height or (content_w > width and content_h > height - self.horizontal.winfo_reqheight()):
