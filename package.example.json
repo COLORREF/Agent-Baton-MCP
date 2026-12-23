@@ -1,7 +1,7 @@
 {
   "name": "agent-baton-mcp",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "MIT",
   "engines": { "node": ">=22.15" },
   "scripts": { "start": "node src/server.mjs" },
