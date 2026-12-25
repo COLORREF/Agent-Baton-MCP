@@ -8,7 +8,6 @@ import {EventEmitter} from 'node:events'
 import {CodeBuddy} from './codebuddy.mjs'
 import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
-import {WorkBuddy} from './workbuddy.mjs'
 import {askOnce} from './dialog.mjs'
 
 const {pipe}=currentHost
@@ -70,7 +69,7 @@ async function project(cwd,harness){
   const job=projects.get(id)
   if(job && (await job).dead && projects.get(id)===job)projects.delete(id)
   if(!projects.has(id)){
-    const app=harness==='workbuddy'?new WorkBuddy(cwd):new CodeBuddy(cwd)
+    const app=new CodeBuddy(cwd)
     projects.set(id,app.start().catch(e=>{app.stop();projects.delete(id);throw e}))
   }
   return projects.get(id)
@@ -207,7 +206,7 @@ async function dispatch(name,a,signal){
     case 'open':{
       checkSettings()
       const run=get(a.run_id)
-      if(run.harness==='workbuddy')throw Error('WorkBuddy 暂不支持 baton_open，请使用 baton_wait 获取结果。')
+      if(run.harness!=='codebuddy')throw Error('该助手 暂不支持 baton_open，请使用 baton_wait 获取结果。')
       const app=await project(run.cwd,run.harness)
       app.open()
       return {...app.webInfo(),session_id:run.session_id}

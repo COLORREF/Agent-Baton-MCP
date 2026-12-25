@@ -23,7 +23,6 @@ export function checkSettings(){
   try{current=JSON.stringify(readSettings())}catch{}
   if(current!==snapshot)throw Error('配置已更改或无法读取，本次操作未执行。旧服务仍沿用原密码。请先处理已有任务，再重启 Agent Baton MCP 并使用新服务地址。')
 }
-export const workbuddy=settings.workbuddy||{}
 export const cfg=settings.codebuddy||{}
 export const entry=path.resolve(path.dirname(file),cfg.entry||'runtime/codebuddy/bin/codebuddy')
 export const idle=Math.max(1,Number(settings.idleMinutes)||90)*60000

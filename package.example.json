@@ -22,14 +22,6 @@
       "modelMatch": "smart",
       "ambiguousModel": "ask"
     },
-    "workbuddy": {
-      "enabled": false,
-      "exe": "",
-      "configDir": "",
-      "defaultEffort": "default",
-      "defaultContextWindow": "default",
-      "defaultModel": ""
-    },
     "codebuddy": {
       "enabled": false,
       "entry": "runtime/codebuddy/bin/codebuddy",

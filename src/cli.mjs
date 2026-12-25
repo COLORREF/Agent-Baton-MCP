@@ -3,7 +3,7 @@ import {resolve} from 'node:path'
 import {text} from 'node:stream/consumers'
 
 const usage=`Agent Baton | run from the target project, no Codex registration required
-  baton.cmd run  --stdin [--harness workbuddy|codebuddy] [--model ID] [--cwd DIR]
+  baton.cmd run  --stdin [--harness codebuddy] [--model ID] [--cwd DIR]
   baton.cmd send --message "task" [--harness NAME] [--model ID] [--cwd DIR]
   baton.cmd wait --run-id ID [--run-id ID ...] [--timeout-ms 240000]
   baton.cmd models [--details] [--harness NAME] [--cwd DIR] [--session-id ID]
@@ -39,7 +39,7 @@ async function main([cmd,...args]){
   }
   const input={}
   if(v.harness){
-    if(!['workbuddy','codebuddy'].includes(v.harness))throw Error('Invalid --harness')
+    if(!['codebuddy'].includes(v.harness))throw Error('Invalid --harness')
     input.harness=v.harness
   }
   if(v.cwd||['send','run','models'].includes(cmd))input.cwd=resolve(v.cwd||'.')

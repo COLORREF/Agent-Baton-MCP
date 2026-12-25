@@ -58,17 +58,13 @@ def workspace():
     return folder
 
 
-def cli_env(directory=None):
-    env = {**os.environ, "DISABLE_AUTOUPDATER": "1",
-           "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "1" if directory else "0"}
-    if directory:
-        env.update(CODEBUDDY_CONFIG_DIR=str(directory), WORKBUDDY_CONFIG_DIR=str(directory))
-    return env
+def cli_env():
+    return {**os.environ, "DISABLE_AUTOUPDATER": "1", "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "0"}
 
 
-def query_models(command, directory=None, selected=""):
+def query_models(command, selected=""):
     response = sp.run([command[0], str(ROOT / "src/model-info.mjs"), command[1], str(workspace()), selected],
-                      env=cli_env(directory), cwd=ROOT, creationflags=HIDDEN,
+                      env=cli_env(), cwd=ROOT, creationflags=HIDDEN,
                       capture_output=True, timeout=100, check=True)
     result = json.loads(response.stdout)
     if result.get("error") == "login":
@@ -92,10 +88,8 @@ def stop_host():
         raise ValueError("停止失败，请检查 Node.js 路径与宿主状态。")
 
 
-def account_request(command, action, method, cancel, *, directory=None):
+def account_request(command, action, method, cancel):
     """Use the official loopback account endpoints, never the interactive TUI."""
-    if directory and action not in ("status", "login", "logout"):
-        raise ValueError("内置 CLI 仅支持检测、登录和退出。")
     if action in ("logout", "switch"):
         stop_host()
     host = "127.0.0.1"
@@ -108,7 +102,7 @@ def account_request(command, action, method, cancel, *, directory=None):
                      "--no-session-persistence"],
                     cwd=workspace(), creationflags=HIDDEN, stdin=sp.DEVNULL,
                     stdout=sp.DEVNULL, stderr=sp.DEVNULL,
-                    env={**cli_env(directory), "SERVER__HOST": host,
+                    env={**cli_env(), "SERVER__HOST": host,
                          "CODEBUDDY_GATEWAY_PASSWORD": password})
 
     def request(endpoint):
