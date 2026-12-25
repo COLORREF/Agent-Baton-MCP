@@ -113,7 +113,7 @@ async function execute(run,conn,message,app,shouldOpen){
   }
   const failed=new Set(),files=new Set()
   const {sessionId}=conn
-  const task={conn,tools:0,pending:[],manual:process.platform!=='win32'||settings.approvalDialog===false}
+  const task={conn,tools:0,pending:[],manual:process.platform!=='win32'||(app.options.approvalDialog??settings.approvalDialog)===false}
   active.set(run.run_id,task)
   try{
     const result=await conn.rpc('session/prompt',{sessionId,prompt:[{type:'text',text:message}]},async (m,control)=>{

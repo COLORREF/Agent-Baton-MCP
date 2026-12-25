@@ -41,8 +41,8 @@ export class CodeBuddy {
     this.url='http://'+host+':'+this.port
     const visible=this.options.showConsole===true&&process.platform==='win32'
     const args=visible?['--import',new URL('./console.mjs',import.meta.url).href]:[]
-    const mode=this.env.CODEBUDDY_FORCE_LITE_WB_BUNDLE==='1'?'default':this.options.permissionMode??'default'
-    if(!['default','auto','acceptEdits'].includes(mode))throw Error('不支持的 CodeBuddy 权限模式，请检查委派设置。')
+    const mode=this.options.permissionMode??'default'
+    if(!['default','auto','acceptEdits','plan','dontAsk','bypassPermissions'].includes(mode))throw Error('不支持的 CodeBuddy 权限模式，请检查 CodeBuddy 页。')
     args.push(this.entry,'--serve','--host',host,'--port',String(this.port),'--auth','password','--permission-mode',mode)
     if(!persist)args.push('--no-session-persistence')
     this.child=spawn(process.execPath,args,{

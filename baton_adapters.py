@@ -73,6 +73,14 @@ class ModelOptions(ttk.Frame):
 
 
 class CodeBuddyPage(ttk.Frame):
+    permissions = {
+        "default": "请求批准 · 按规则询问",
+        "plan": "规划模式 · 只读分析",
+        "acceptEdits": "允许编辑 · 命令仍需检查",
+        "auto": "自动审批 · 由 CodeBuddy 审查操作",
+        "dontAsk": "不询问 · 拒绝需要确认的操作",
+        "bypassPermissions": "跳过审批 · 高风险，仅用于可信环境",
+    }
     key, title = "codebuddy", "CodeBuddy Code"
     modes = ("随机密码", "密码文件", "环境变量", "固定密码（JSON）")
 
@@ -135,6 +143,15 @@ class CodeBuddyPage(ttk.Frame):
         self.hint = label(self, "", True)
         self.hint.grid(row=10, column=1, columnspan=2, sticky="ew", pady=6)
 
+        label(self, "会话权限").grid(row=11, column=0, sticky="w")
+        self.mode_id = tk.StringVar(self)
+        self.permission = ttk.Combobox(self, state="readonly", textvariable=self.mode_id,
+            values=[f"{title}（{key}）" for key, title in self.permissions.items()])
+        self.permission.grid(row=11, column=1, columnspan=2, sticky="ew", pady=8)
+        self.dialogs = tk.BooleanVar(self)
+        ttk.Checkbutton(self, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").grid(
+            row=12, column=1, columnspan=2, sticky="w")
+
     def sync(self, event=None):
         idx = self.modes.index(self.mode.get())
         self.ref.configure(textvariable=self.refs[self.mode.get()], state="normal" if idx else "disabled",
@@ -186,6 +203,8 @@ class CodeBuddyPage(ttk.Frame):
 
     def load(self, data):
         c = data.get(self.key, {})
+        self.dialogs.set(c.get("approvalDialog", data.get("approvalDialog", True)))
+        self.permission.current(list(self.permissions).index(c.get("permissionMode", "default")))
         self.enabled.set(c.get("enabled", False))
         entry = c.get("entry", "runtime/codebuddy/bin/codebuddy")
         if self.entry.get() != entry:
@@ -219,6 +238,8 @@ class CodeBuddyPage(ttk.Frame):
         if idx == 3 and not re.fullmatch(r"[-A-Za-z0-9._~+/=]{16,256}", self.refs[self.mode.get()].get()):
             raise ValueError("网页密码应为 16–256 位字母、数字或 ._~+/=-，请勿使用账号密码。")
         existing = data.setdefault(self.key, {})
+        existing.update(permissionMode=list(self.permissions)[self.permission.current()],
+                        approvalDialog=self.dialogs.get())
         self.options.apply(existing)
         fallback = existing.get("passwordFile", "") if idx == 2 and self.mode.get() == self.original_mode else ""
         existing.update(enabled=self.enabled.get(), entry=self.entry.get().strip(),

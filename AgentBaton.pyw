@@ -112,7 +112,7 @@ class Settings(tk.Tk):
         wait = self.build_wait()
         self.group("环境", [("常规与接入", general), ("数据与清理", self.data)])
         self.group("助手", [(p.title, p) for p in self.pages])
-        self.group("委派", [("路由与权限", routing), ("等待与汇报", wait)])
+        self.group("委派", [("委派路由", routing), ("等待与汇报", wait)])
         self.build_footer(body)
         self.bind("<Control-s>", lambda e: self.save())
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -210,19 +210,6 @@ class Settings(tk.Tk):
                                       values=("询问用户", "优先匹配的默认模型，否则询问"))
         self.ambiguity.pack(anchor="w", pady=8)
         label(routing, "未指定模型时沿用对应助手的默认设置。续聊保留原助手和会话模型。", True).pack(fill="x")
-        ttk.Separator(routing).pack(fill="x", pady=14)
-        label(routing, "CodeBuddy 新会话权限").pack(anchor="w")
-        self.permissions = {
-            "default · 沿用原生常规审批": "default",
-            "auto · 由 CodeBuddy 自动审查操作": "auto",
-            "acceptEdits · 自动允许编辑，命令仍需检查": "acceptEdits",
-        }
-        self.permission = ttk.Combobox(routing, values=list(self.permissions), state="readonly", width=46)
-        self.permission.pack(anchor="w", pady=6)
-        label(routing, "auto 可能自动执行命令和写入文件。仅在可信项目启用，实际行为由 CodeBuddy 决定。", True).pack(fill="x")
-        self.dialogs = tk.BooleanVar(self)
-        ttk.Checkbutton(routing, text="需要人工确认时弹窗（所有助手，关闭后使用 approve.cmd）",
-                        variable=self.dialogs).pack(anchor="w", pady=8)
         return routing
 
     def build_wait(self):
@@ -330,9 +317,6 @@ class Settings(tk.Tk):
         self.fallback.set(policy.get("autoFallback", False))
         self.match.current(int(policy.get("modelMatch") == "exact"))
         self.ambiguity.current(int(policy.get("ambiguousModel") == "prefer_default"))
-        mode = settings.get("codebuddy", {}).get("permissionMode", "default")
-        self.permission.current(list(self.permissions.values()).index(mode) if mode in self.permissions.values() else 0)
-        self.dialogs.set(settings.get("approvalDialog", True))
         self.idle.set(settings.get("idleMinutes", 90))
         waiting = settings.get("waiting", {})
         for key, default in dict(minutes=59, progressMinutes=0, autoRenew=True, duringApproval=True).items():
@@ -349,7 +333,7 @@ class Settings(tk.Tk):
 
     def snapshot(self):
         values = [self.data.location.get(), self.idle.get(), self.node_path.get(), self.order.get(),
-                  self.fallback.get(), self.match.get(), self.ambiguity.get(), self.permission.get(), self.dialogs.get()]
+                  self.fallback.get(), self.match.get(), self.ambiguity.get()]
         values.append(self.wait_mode.get())
         values.extend(v.get() for v in self.wait_fields.values())
         for page in self.pages:
@@ -395,8 +379,6 @@ class Settings(tk.Tk):
         if waiting["background"] and previous.get("background"):
             waiting["progressMinutes"] = previous.get("progressMinutes", 0)
         data["waiting"] = waiting
-        data["approvalDialog"] = self.dialogs.get()
-        data.setdefault("codebuddy", {})["permissionMode"] = self.permissions[self.permission.get()]
         data.setdefault("routing", {}).update(
             priority=self.orders[self.order.get()], autoFallback=self.fallback.get(),
             modelMatch=("smart", "exact")[self.match.current()],
