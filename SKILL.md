@@ -1,6 +1,6 @@
 ---
 name: agent-baton
-description: 用户明确要求通过 Agent Baton MCP、baton.cmd 或安装路径委派 CodeBuddy、WorkBuddy 时使用。支持 Windows 项目委派、静默等待、审批、续聊和验收。普通编程请求不自动委派。
+description: 用户明确要求通过 Agent Baton MCP、baton.cmd 或安装路径委派 CodeBuddy、DeepSeek Harness 时使用。支持 Windows 项目委派、静默等待、审批、续聊和验收。普通编程请求不自动委派。
 ---
 
 # Agent Baton 委派
@@ -19,6 +19,8 @@ description: 用户明确要求通过 Agent Baton MCP、baton.cmd 或安装路�
 
 用户指定命令行时，在 Agent Baton 安装目录定位 `baton.cmd`。单独安装的技能目录只含说明，不含程序。未提供安装路径且无法定位时询问用户。保持终端位于目标项目，或用 `--cwd` 指定目标绝对路径。
 
+DeepSeek Harness 使用 `--harness dsh`，CodeBuddy 内的 DeepSeek 模型仍使用 `--harness codebuddy`。DSH 不支持 baton_open 或指定上下文长度，使用 models 查询原生选项。
+
 在 PowerShell 中将示例路径、助手、模型和正文换成用户指定的值。用户指定助手时必须传入对应的 `--harness`，不支持的助手请说明原因，不自行替换。用户只说模型系列时按原词传入，例如 `--model deepseek`，不要猜具体版本。未指定助手或模型时分别省略对应参数，交给本机委派设置选择。正文用 UTF-8 标准输入，避免批处理解释特殊字符。按用户授权描述任务范围、约束和验收要求。
 
 ```powershell
@@ -26,7 +28,7 @@ $baton = 'D:\Agent Baton MCP\baton.cmd'
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 @'
 只读检查当前项目的启动入口，列出文件路径和依据。不要修改文件。
-'@ | & $baton run --harness workbuddy --model deepseek-v4.1-flash --stdin
+'@ | & $baton run --harness dsh --model deepseek-v4.1-flash --stdin
 ```
 
 成功发出后，`run` 输出两行 JSON，先是回执（保留 run_id、session_id、cwd、harness），再是一次阻塞等待的结果。默认等待 240 秒。给终端命令留足启动和等待时间。若终端限制较短，用 `--timeout-ms 40000` 缩短单次等待。终端返回后台进程句柄时继续等待该进程，不要再次发送。
@@ -52,6 +54,6 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 ## 其他命令行操作
 
 - 并行任务可用 `send` 代替 `run`，再以多个 `--run-id` 调用一次 `wait`。任一任务返回后移除已处理的 ID。
-- 续聊用相同目录、助手和 `--session-id`。查询模型用 `models --harness workbuddy` 或 `models --harness codebuddy`，可能创建空会话。
+- 续聊用相同目录、助手和 `--session-id`。查询模型用 `models --harness dsh` 或 `models --harness codebuddy`，可能创建空会话。
 - 仅在用户要求取消时调用 `cancel --run-id`，再等待终态。仅 CodeBuddy 支持 `open --run-id`。
 - 参数速查用 `& $baton --help`。每次独立的 PowerShell 调用都要重新设置路径和编码。

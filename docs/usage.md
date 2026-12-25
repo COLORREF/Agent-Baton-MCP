@@ -14,48 +14,26 @@
 
 ## 数据目录与清理
 
-在“数据与清理”选择项目仓库之外的个人专用文件夹，保存后重启 MCP。默认路径是 `%USERPROFILE%\.agent-baton`。也可设置 package.json 的 `baton.dataDir`，使用本机绝对路径，省略或留空使用默认值。命令行可用 `.\configure.ps1 -DataDir 'D:\BatonData'`，用 `-DataDir ''` 恢复默认。切换前请先结束任务并停止空闲服务。
+默认在 MCP 安装目录的 `.agent-baton` 中保存数据。指定 BATON_CONFIG 时运行时以配置文件所在目录为准。安装目录需可写。也可在“数据与清理”选择专用本机目录，或运行 `.\configure.ps1 -DataDir 'D:\BatonData'`，留空恢复默认。请勿将数据目录分享、提交或覆盖。
 
-**切换路径不会搬迁或删除文件。** 原有密码文件继续按配置中的路径读取。当前清理范围以列表下方路径为准，编辑框中尚未保存的路径不会改变清理范围。设置自定义路径后，勾选“查看默认目录中的旧数据”可以处理之前的记录。
+`hosts/` 下的通信密钥和历史按配置隔离。`cli-setup/` 用于登录与查询，`credentials/` 保存用户新建的密码文件。待审批时的 `pending-*` 在安装目录的默认数据文件夹临时保存，便于更改配置后定位旧任务。
 
-| 位置 | 用途 | 如何处理 |
-| --- | --- | --- |
-| `hosts/<编号>/key` | 宿主启动时生成的本机通信密钥。没有任务时也可能存在 | 关闭服务后可回收，后续启动会重新生成 |
-| `hosts/<编号>/runs.json` | 任务状态、项目路径、会话编号和回复摘要 | 与密钥一起回收，MCP 暂时无法查询该组历史 |
-| 默认目录下的 24 位十六进制目录 | 旧版密钥与历史。原配置仍可读取 | 和新记录一起列出，保留原位置供恢复 |
-| `trash/` | 本工具的回收站，保留原目录类型 | 可恢复，仍占空间。永久删除需要再次确认 |
-| `cli-setup/` | 账号登录和模型查询时使用的工作目录 | 受保护 |
-| `credentials/`、旧版 `web-*.txt` | 用户主动创建的明文密码 | 受保护，避免分享或提交 |
-| 默认目录下的 `pending-*` | 审批期间临时记录宿主编号和必要的目录位置，切换配置后仍能定位旧任务 | 审批结束时自动移除，清理工具不处理 |
-| `backups/` | 可能存在的升级备份，可能包含旧配置或密码 | 受保护，请先人工确认 |
+升级不会自动搬迁或清理用户目录。勾选“查看用户目录中的旧数据”可管理 `%USERPROFILE%\.agent-baton`。切换前请先结束任务并停止空闲宿主。若要沿用原数据位置，可将其设为自定义目录。不同配置的历史仍相互隔离。
 
-“运行记录”按最近写入时间排列。点击“选中无任务记录”只选不含任务的可回收项。也可按 Ctrl 多选，先看路径、记录条数和大小，再点“移入回收站”。清理立即生效，无需保存配置。“回收站”中可恢复或永久删除选中项。恢复遇到同名记录会保留双方，避免覆盖。
+“数据记录”统一列出宿主、密码、备份、查询目录和旧版回收项。按 Ctrl 多选，确认后调用 Windows 系统回收站，恢复请使用资源管理器。清理立即生效，删除密码文件可能影响登录。正在运行的宿主、无法验证的链接和发生变动的记录不处理。自定义目录只识别约定的子目录和审批标记。
 
-工具只处理能识别的本地记录。服务正在运行、无法核实服务状态、任务未结束、链接、异常历史和未知文件均跳过。显示的占用只统计识别出的记录文件。清理不会退出 CLI 账号、删除项目文件、改写 Codex 接入或删除助手自己的会话存储。不同配置可能共用数据目录，请核对项目和日期。
+## DeepSeek Harness
 
-## WorkBuddy 委派与登录
+安装[官方 DSH](https://github.com/deepseek-ai/deepseek-harness)并配置原生账号或 API 凭据。在助手页启用，选择 `node_modules/@deepseek-ai/dsh/lib/bin.js` 或原生 `dsh.exe`，不要选择 npm 的 .cmd。JS 入口默认沿用 MCP 的 Node.js，也可单独指定 `baton.dsh.nodePath`。实测 @deepseek-ai/dsh 0.3.0-rc.4 需要 ^24.22.3 或 >=26.13.1。
 
-在“WorkBuddy”页选择可信的 WorkBuddy.exe，工具按版本号从高到低查找带精简版 CLI 的安装目录。也可以直接选择某个版本的 WorkBuddy-app.exe。自定义路径保存在本机 `baton.workbuddy.exe`。在“常规与接入”选择 Node.js，无需安装独立 CodeBuddy。
+以 `--profile acp` 启动[官方 ACP 服务](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)。使用 `baton_models` 查询完整模型值，默认模型留空时沿用 DSH 设置。支持 `reasoning_effort`，按实际返回档位验证。ACP 不提供上下文大小和权限模式切换，审批由本机用户逐项处理。DSH 无 baton_open 和网页密码设置。
 
-点击“刷新状态”临时启动内置 CLI 查询账号，查询结束即关闭服务。需要登录时选择站点并点击“内置 CLI 登录”，若接口报告已登录则不会重复授权。CLI 可能与 CodeBuddy 共用登录状态。桌面端请手动打开 WorkBuddy 登录并确认账号。
-
-如需重新授权，点击“退出内置 CLI 账号”。确认后会先停止当前配置的空闲宿主，有活动委派时拒绝退出。工具通过内置 CLI 账号接口退出并复核状态，可能影响共用登录状态的 CodeBuddy。看到“未登录”后再点击“内置 CLI 登录”。
-
-在 WorkBuddy 5.13.1 上，用户通过内置 CLI 重新授权后，默认模型与指定模型均已成功回复。接口报告已登录不能保证模型请求成功，也不能确认桌面端已登录或会话同步。详见[登录与会话实测](workbuddy-cli.md)。
-
-勾选“启用 WorkBuddy 内置 CLI”，保存后重启 MCP。默认使用用户目录下已有的 `.workbuddy`。可选择 `.codebuddy` 或其他可信的现有绝对目录，保存在 `baton.workbuddy.configDir`。仅对子进程设置配置目录。变更目录后重新检测登录状态、查询模型并核对默认模型。模型 ID 留空时由原生 CLI 决定。桌面应用登录不能替代内置 CLI 授权。
-
-例如，在 Codex 中调用 `baton_send`，传入以下参数，将 cwd 换成可信项目的绝对路径。
-
-```json
-{
-  "harness": "workbuddy",
-  "cwd": "D:/projects/demo",
-  "message": "只读分析项目结构，不修改文件。"
-}
+```powershell
+.\baton.cmd models --harness dsh --details
+'只读分析项目结构' | .\baton.cmd run --harness dsh --effort highest --stdin
 ```
 
-MCP 默认在发送后等待本轮结果。仅在返回 `wait_timeout` 或显式后台派发后，用原运行 ID 调用 `baton_wait` 续等。续聊传入原 cwd、harness 和 session_id。调用时的 model 可从同一 harness 的 `baton_models` 中选择。两个适配器按项目分别启动服务。续聊省略 harness 时按该目录下最近一次对应会话选择。
+参考 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 的发送和等待设计。通过 `baton_send` 指定 `harness` 为 `dsh`，超时用原任务编号继续 `baton_wait`。续聊传回原目录和 session_id，宿主重启后通过 session/resume 恢复。取消使用 baton_cancel。当前仅对接 ACP，不接管 DSH Web 窗口或自动放行审批。
 
 ## 委派等待与 Codex 接入
 
@@ -86,15 +64,15 @@ Codex 选中技能后才读取正文。MCP 启动时通过 `initialize.instructi
 
 ## 委派设置
 
-图形界面的“路由与权限”可配置路由、权限和人工审批方式。命令行和 MCP 共用这些规则。
+“委派路由”设置助手顺序。权限和弹窗在各助手页配置。命令行和 MCP 共用这些规则。
 
-- `baton.codebuddy.permissionMode` 控制 CodeBuddy 新会话。默认 `default` 使用常规权限，`acceptEdits` 自动允许编辑，`auto` 交给 CodeBuddy 自动审查。自动审查可能放行命令或写入文件，仅在可信项目启用。实际行为取决于版本、账号和原生策略，详见[权限模式](https://www.codebuddy.cn/docs/cli/permission-modes)。WorkBuddy 仍使用原生 default。MCP 调用方不能逐次更改权限模式。
-- `baton.approvalDialog` 对两个助手生效。Windows 默认开启，宿主按顺序显示操作详情，每次选择只对当前请求生效。弹窗期间 MCP 继续等待。关闭弹窗、选择改用命令行、关闭该选项或弹窗不可用时，主助手会收到 `needs_input` 和备用命令。
+- `baton.codebuddy.permissionMode` 控制 CodeBuddy 新会话。默认 `default` 使用常规权限，`acceptEdits` 自动允许编辑，`auto` 交给 CodeBuddy 自动审查。自动审查可能放行命令或写入文件，仅在可信项目启用。实际行为取决于版本、账号和原生策略，详见[权限模式](https://www.codebuddy.cn/docs/cli/permission-modes)。`plan` 用于只读规划，`dontAsk` 拒绝需要询问的操作，`bypassPermissions` 跳过常规审批，风险较高。MCP 调用方不能逐次更改权限模式。
+- `baton.codebuddy.approvalDialog` 和 `baton.dsh.approvalDialog` 分别生效。Windows 默认开启，宿主按顺序显示操作详情，每次选择只对当前请求生效。弹窗期间 MCP 继续等待。关闭弹窗、选择改用命令行、关闭该选项或弹窗不可用时，主助手会收到 `needs_input` 和备用命令。
 - 以下路由选项位于 `baton.routing`。
 
 | 字段 | 取值和行为 |
 | --- | --- |
-| `priority` | 默认 `[]` 按已启用的 CodeBuddy、WorkBuddy 排列。指定 `["workbuddy","codebuddy"]` 时，首项就是默认 CLI，即使它已禁用也遵循顺延开关 |
+| `priority` | 默认 `[]` 按已启用的 CodeBuddy、DeepSeek Harness 排列。指定 `["dsh","codebuddy"]` 时，首项就是默认 CLI，即使它已禁用也遵循顺延开关 |
 | `autoFallback` | 默认 `false`。开启后，无指定助手且无会话 ID 时，发送前的启动、账号检查或模型选择失败可尝试下一项。模型查询也遵循助手顺序。切换可能使用不同的账号、额度与本地配置 |
 | `modelMatch` | 默认 `smart`，依次匹配完整 ID、完整显示名称、规范化名称或 ID、关键词。空格分隔的关键词须在同一名称或 ID 内全部命中。`exact` 仅接受完整 ID |
 | `ambiguousModel` | 默认 `ask`。`prefer_default` 只在候选包含默认 ID 时选用，否则询问。续聊以当前会话模型为准 |
@@ -119,7 +97,7 @@ Codex 选中技能后才读取正文。MCP 启动时通过 `initialize.instructi
 
    > 通过 agent_baton 的 baton_send 让 CodeBuddy 在当前项目绝对目录中只读分析目录结构，禁止修改和执行命令。用 baton_wait 阻塞等待，有审批时通知我，完成后总结。
 
-3. 仅 CodeBuddy 完整版的新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页，不同步至 WorkBuddy 桌面端。
+3. 仅 CodeBuddy 完整版的新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页。
 4. 也可运行 `.\configure.ps1` 查看本机 TOML。command 指向 node.exe，args 包含 src/server.mjs 的绝对路径。新版无需 `--long-wait`，请设置 `tool_timeout_sec = 3600` 并重启 Codex，避免客户端提前中断。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
 
 ## 运行时与登录
@@ -128,7 +106,7 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 
 - 仅在本机回环地址提供官方服务，每个适配器和项目目录组合一个独立随机端口。CodeBuddy 自动打开使用官方带临时密码的 URL。密码不写入 MCP 回复或 Baton 状态文件，但可能出现在本机进程参数或浏览器历史中。不要分享地址。设置 openWeb 为 false 可禁用自动打开，baton_open 仍可手动触发。返回的 web_url 不包含密码。
 - `web_auth` 为 `temporary` 时，请使用自动打开的页面或 `baton_open`。为 `fixed` 时，请输入该服务启动时的固定密码。控制台里的 run_id 只用于定位任务。配置文件保存后，旧 MCP 会拒绝新的发送、模型查询和打开网页请求。可继续等待或取消已有任务。重新启动 MCP 后再委派，使用新服务地址。仅修改外部密码文件内容或环境变量时，需先停止旧宿主并重启 MCP。
-- 命令行备用审批请本人运行 `.\approve.cmd <run_id>`，键入 YES 只批准本次，其他输入拒绝。多项请求逐项处理。MCP 不暴露批准工具。本机弹窗审批无需登录网页。待审批期间会在用户的 .agent-baton 目录保存宿主定位信息，同一配置路径改密码后仍可找到原任务。找不到审批时不会启动空宿主。
+- 命令行备用审批请本人运行 `.\approve.cmd <run_id>`，键入 YES 只批准本次，其他输入拒绝。多项请求逐项处理。MCP 不暴露批准工具。本机弹窗审批无需登录网页。待审批期间会在安装目录下的 .agent-baton 目录保存宿主定位信息，同一配置路径改密码后仍可找到原任务。找不到审批时不会启动空宿主。
 - 项目目录直接交给所选 CLI，具备直接修改真实文件的能力。不会复制选定文件、创建 worktree、自动提交或回滚。只委派可信目录，避免并行改写相同文件。子进程沿用当前用户环境与所选 CLI 正常的本地记录机制。
 - MCP 退出不会主动取消任务。stop.cmd 主动关闭本配置的空闲宿主和服务。运行时崩溃、操作系统强制清理子进程或重启可能中断任务。下次启动宿主将未完成运行标为 interrupted，不重发。
 
@@ -140,7 +118,7 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 
 ## 会话档位
 
-`baton_send` 和命令行 run、send 均可按任务指定，图形配置的 CodeBuddy 和 WorkBuddy 页可独立设置默认值。选择模型后重新查询可在临时、不持久化的 ACP 会话中核对档位。图形工具不会发送推理消息。
+`baton_send` 和命令行 run、send 均可按任务指定，CodeBuddy 可设置默认思考和上下文，DSH 仅支持思考等级。CodeBuddy 选择模型后重新查询可在临时、不持久化的 ACP 会话中核对档位。图形工具不会发送推理消息。
 
 | MCP | 命令行 | 每个助手的配置字段 | 取值 |
 | --- | --- | --- | --- |
@@ -180,7 +158,7 @@ turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_
 
 ## 分发
 
-运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备 Node 22.15+，可使用 WorkBuddy 自带 CLI 或 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。完整版 CodeBuddy 可在 MCP 目录运行以下命令保存两个外部路径并输出 Codex 接入配置。
+运行 pack.ps1 生成 dist/agent-baton-source.zip。打包时只从模板生成默认禁用的 package.json，排除 runtime、项目记录、测试环境与密钥。新用户自行准备 Node 22.15+，可使用 DeepSeek Harness 或 [官方 CodeBuddy Code](https://www.codebuddy.cn/docs/cli/quickstart) 完整包。完整版 CodeBuddy 可在 MCP 目录运行以下命令保存两个外部路径并输出 Codex 接入配置。
 
 ```powershell
 .\configure.ps1 -NodePath 'D:\Program Files\Node.js\node.exe' -CodeBuddyEntry 'D:\apps\codebuddy\bin\codebuddy'
@@ -190,4 +168,4 @@ turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_
 
 宿主通过带双向 HMAC 握手的命名管道连接。[数据目录](#数据目录与清理)下保存 IPC 密钥和本地 runs.json，包含目录、会话 ID 及回复摘要，按敏感文件保管。baton 配置、文件路径或 Node 路径改变会切换宿主和历史命名空间。改配置前先运行 stop.cmd。分发时仅发送源码包，不复制本机状态。
 
-参考 [CodeBuddy ACP 文档](https://www.codebuddy.cn/docs/cli/acp) 和 [Web UI 文档](https://www.codebuddy.cn/docs/cli/web-ui)。当前验证版本为 CodeBuddy 2.188.1 和 WorkBuddy 5.13.1（内置 CLI 2.185.0），升级后请复测。
+参考 [CodeBuddy ACP 文档](https://www.codebuddy.cn/docs/cli/acp) 和 [Web UI 文档](https://www.codebuddy.cn/docs/cli/web-ui)。当前验证版本为 CodeBuddy 2.188.1，升级后请复测。
