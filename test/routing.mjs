@@ -4,17 +4,17 @@ import {routes,prepare,matchModel} from '../src/routing.mjs'
 
 const ids=['deepseek-v4-pro','deepseek-v4.1-flash','dsh-api-deepseek-v4.1-flash-max']
 const models=ids.map((id,i)=>({id,name:['旗舰版','快速版','自定义'][i]}))
-const priority=['workbuddy','codebuddy']
+const priority=['dsh','codebuddy']
 const policy={priority,autoFallback:true}
-const settings={workbuddy:{enabled:false},codebuddy:{enabled:true},routing:policy}
+const settings={dsh:{enabled:false},codebuddy:{enabled:true},routing:policy}
 
 test('legacy default, fixed priority, explicit harness and continuation',()=>{
-  assert.deepEqual(routes({},{workbuddy:{enabled:true}}),['workbuddy'])
+  assert.deepEqual(routes({},{dsh:{enabled:true}}),['dsh'])
   assert.deepEqual(routes({},settings),priority)
-  assert.deepEqual(routes({},{...settings,routing:{priority}}),['workbuddy'])
-  assert.deepEqual(routes({harness:'workbuddy'},settings),['workbuddy'])
+  assert.deepEqual(routes({},{...settings,routing:{priority}}),['dsh'])
+  assert.deepEqual(routes({harness:'dsh'},settings),['dsh'])
   assert.deepEqual(routes({session_id:'x'},settings,'codebuddy'),['codebuddy'])
-  assert.throws(()=>routes({harness:'workbuddy'},settings,'codebuddy'),/续聊/)
+  assert.throws(()=>routes({harness:'dsh'},settings,'codebuddy'),/续聊/)
   assert.throws(()=>routes({},{}),/未启用任何/)
   assert.throws(()=>routes({harness:'bad'},settings),/Unknown/)
 })
@@ -39,21 +39,21 @@ test('preflight only: skip unavailable or missing, stop on ambiguity',async()=>{
   const connect=async harness=>{
     calls.push(harness)
     return {options:{},session:async()=>({
-      current:'native',sessionId:'s',models:harness==='workbuddy'?models:[{id:'qwen-lite'}],
+      current:'native',sessionId:'s',models:harness==='dsh'?models:[{id:'qwen-lite'}],
       rpc:async(method,args)=>{assert.equal(method,'session/set_model');calls.push(args.modelId)}
     })}
   }
   const a=await prepare(priority,connect,{model:'deepseek'},policy)
   assert.equal(a.issue.state,'model_ambiguous')
-  assert.deepEqual(calls.splice(0),['workbuddy'])
+  assert.deepEqual(calls.splice(0),['dsh'])
   const b=await prepare(priority,connect,{model:'qwen'},policy)
   assert.equal(b.harness,'codebuddy')
   assert.deepEqual(calls.splice(0),[...priority,'qwen-lite'])
-  const unavailable=h=>h==='workbuddy'?Promise.reject(Error('未登录')):connect(h)
+  const unavailable=h=>h==='dsh'?Promise.reject(Error('未登录')):connect(h)
   const c=await prepare(priority,unavailable,{list:true},policy)
   assert.equal(c.skipped[0].error,'未登录')
   assert.equal(c.harness,'codebuddy')
   const d=await prepare(priority,connect,{model:'missing'},policy)
   assert.equal(d.issue.skipped.length,2)
-  await assert.rejects(prepare(priority,async h=>{throw Error(h+' 未启用')},{},policy),/workbuddy.*codebuddy/)
+  await assert.rejects(prepare(priority,async h=>{throw Error(h+' 未启用')},{},policy),/dsh.*codebuddy/)
 })

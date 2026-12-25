@@ -1,17 +1,17 @@
 import {switchModel} from './options.mjs'
-const supported=['codebuddy']
+const supported=['codebuddy','dsh']
 
 export function routes(request,settings,previous){
   const {routing={},codebuddy={}}=settings
   const explicit=request.harness
   if(explicit!==undefined&&!supported.includes(explicit))
-    throw Error('Unknown harness. 支持 codebuddy。')
+    throw Error('Unknown harness. 支持 codebuddy、dsh。')
   if(previous&&!supported.includes(previous))throw Error('该历史会话的助手已不再支持')
   if(explicit&&previous&&explicit!==previous)
     throw Error('续聊必须使用原助手 '+previous)
   if(explicit||previous)return [explicit||previous]
-  if(!codebuddy.enabled)
-    throw Error('未启用任何 CLI。请在 AgentBaton.pyw 启用 CodeBuddy，保存后重启 MCP。')
+  if(!codebuddy.enabled&&!settings.dsh?.enabled)
+    throw Error('未启用任何 CLI。请在 AgentBaton.pyw 启用 CodeBuddy 或 DeepSeek Harness，保存后重启 MCP。')
   const priority=routing.priority??[]
   if(!Array.isArray(priority)||priority.some(x=>!supported.includes(x)))
     throw Error('请检查 baton.routing.priority 中的 CLI 名称。')

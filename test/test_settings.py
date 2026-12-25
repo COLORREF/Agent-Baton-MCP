@@ -44,6 +44,15 @@ class SettingsLayout(unittest.TestCase):
                     self.assertGreater(page.winfo_width(), 1)
                     if page is app.pages[0]:
                         self.assertEqual(page.options.hint.winfo_rootx(), page.models.winfo_rootx())
+                code, dsh = app.pages
+                self.assertEqual(set(code.permissions), {"default", "plan", "auto", "dontAsk", "acceptEdits", "bypassPermissions"})
+                code.dialogs.set(False)
+                dsh.dialogs.set(True)
+                code.permission.current(list(code.permissions).index("plan"))
+                app.save()
+                self.assertEqual(app.doc["baton"]["codebuddy"]["permissionMode"], "plan")
+                self.assertFalse(app.doc["baton"]["codebuddy"]["approvalDialog"])
+                self.assertTrue(app.doc["baton"]["dsh"]["approvalDialog"])
                 app.show(app.data)
                 app.update()
                 self.assertEqual(app.data.hint.cget("text"), app.data.hint.source)

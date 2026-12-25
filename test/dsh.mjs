@@ -1,0 +1,71 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+
+test('DSH ACP models, effort, concurrent send/wait, approval, cancellation and resume',async t=>{
+  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'baton-dsh-'))
+  process.env.USERPROFILE=process.env.HOME=cwd
+  const entry=path.join(cwd,'mock.mjs')
+  process.env.BATON_CONFIG=path.join(cwd,'package.json')
+  fs.writeFileSync(process.env.BATON_CONFIG,JSON.stringify({baton:{
+    dsh:{enabled:true,entry,approvalDialog:false},dataDir:path.join(cwd,'data')
+  }}))
+  fs.writeFileSync(entry,`
+import {createInterface} from 'node:readline'
+import assert from 'node:assert/strict'
+assert.deepEqual(process.argv.slice(2),['--profile','acp'])
+const send=m=>console.log(JSON.stringify({jsonrpc:'2.0',...m}))
+const pending=new Map()
+let n=0
+const configOptions=[{id:'model',currentValue:'flash',options:[{group:'deepseek',options:[{value:'flash'},{value:'pro'}]}]},
+  {id:'reasoning_effort',currentValue:'low',options:[{value:'low'},{value:'high'}]}]
+for await(const line of createInterface({input:process.stdin})){
+  const {method,id,params:p,result}=JSON.parse(line)
+  const reply=result=>send({id,result})
+  if(method==='initialize')reply({protocolVersion:1})
+  else if(method==='session/new')reply({sessionId:'s'+(++n),configOptions})
+  else if(method==='session/resume')reply({configOptions})
+  else if(method==='session/set_config_option'){
+    configOptions.find(o=>o.id===p.configId).currentValue=p.value
+    reply({configOptions})
+  }else if(method==='session/prompt'){
+    const sessionId=p.sessionId
+    pending.set(sessionId,id)
+    const text=p.prompt[0].text
+    if(text==='ask')send({id:100,method:'session/request_permission',params:{sessionId,options:[{kind:'reject_once',optionId:'no'}]}})
+    else if(text!=='wait'){
+      send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})
+      reply({stopReason:'end_turn'})
+    }
+  }else if(method==='session/cancel')send({id:pending.get(p.sessionId),result:{stopReason:'cancelled'}})
+  else if(id===100&&result.outcome.optionId==='no')send({id:pending.get('old'),result:{stopReason:'end_turn'}})
+}
+`)
+  const {call}=await import('../src/client.mjs')
+  const wait=r=>call('wait',{run_ids:[r.run_id],timeout_ms:3000})
+  t.after(async()=>{
+    for(const r of await call('history'))if(['running','needs_input'].includes(r.state)){
+      await call('cancel',{run_id:r.run_id})
+      await wait(r)
+    }
+    await call('shutdown')
+    await delay(500)
+    fs.rmSync(cwd,{recursive:true,force:true,maxRetries:4})
+  })
+  assert.equal((await call('models',{cwd,harness:'dsh'})).current,'flash')
+  const a=await call('send',{cwd,message:'wait'})
+  const b=await call('send',{cwd,message:'hello',model:'pro',effort:'highest'})
+  assert.equal(b.model,'pro')
+  assert.equal(b.effort,'high')
+  assert.equal((await wait(b)).summary,'hello')
+  await call('cancel',{run_id:a.run_id})
+  assert.equal((await wait(a)).state,'cancelled')
+  const c=await call('send',{cwd,session_id:'old',message:'ask'})
+  assert.equal((await wait(c)).approval_ui,'console')
+  await call('decide',{run_id:c.run_id,id:100,allow:false})
+  assert.equal((await wait(c)).state,'turn_ended')
+  assert.equal((await wait(await call('send',{cwd,session_id:'old',message:'again'}))).summary,'again')
+})

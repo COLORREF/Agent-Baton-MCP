@@ -5,6 +5,7 @@ import net from 'node:net'
 import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
+import {DeepSeek} from './dsh.mjs'
 import {CodeBuddy} from './codebuddy.mjs'
 import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
@@ -31,6 +32,7 @@ function update(run,state,fields={}){
     delete run.approval_ui
   }
   projects.get(key(run.harness,run.cwd))?.then(app=>{
+    if(!app.log)return
     app.log([state,'run_id='+run.run_id,'model='+run.model].join(' '))
     if(state==='needs_input'){
       app.log('待审批 '+fields.pending_count+' 项')
@@ -69,7 +71,7 @@ async function project(cwd,harness){
   const job=projects.get(id)
   if(job && (await job).dead && projects.get(id)===job)projects.delete(id)
   if(!projects.has(id)){
-    const app=new CodeBuddy(cwd)
+    const app=harness==='dsh'?new DeepSeek(cwd):new CodeBuddy(cwd)
     projects.set(id,app.start().catch(e=>{app.stop();projects.delete(id);throw e}))
   }
   return projects.get(id)

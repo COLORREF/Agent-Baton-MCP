@@ -22,6 +22,14 @@
       "modelMatch": "smart",
       "ambiguousModel": "ask"
     },
+    "dsh": {
+      "nodePath": "",
+      "enabled": false,
+      "entry": "runtime/dsh/lib/bin.js",
+      "defaultModel": "",
+      "defaultEffort": "default",
+      "approvalDialog": true
+    },
     "codebuddy": {
       "enabled": false,
       "entry": "runtime/codebuddy/bin/codebuddy",

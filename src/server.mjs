@@ -7,7 +7,7 @@ const string={type:'string',minLength:1}
 const tool=(name,description,properties,required=Object.keys(properties))=>({
   name:'baton_'+name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}
 })
-const harness={type:'string',enum:['codebuddy'],description:'Pass the exact harness named by the user. Otherwise omit to use configured routing. Never silently substitute another harness.'}
+const harness={type:'string',enum:['codebuddy','dsh'],description:'Pass the exact harness named by the user. Otherwise omit to use configured routing. Never silently substitute another harness.'}
 const effort={type:'string',enum:efforts,description:'Omit unless requested. Highest available = highest, literal Max tier = max.'}
 const context_window={anyOf:[{type:'integer',minimum:1},{type:'string'}],description:'Token budget, e.g. 1M, 200K, highest, lowest, default. Omit unless requested.'}
 const policy=waitPolicy(settings.waiting)

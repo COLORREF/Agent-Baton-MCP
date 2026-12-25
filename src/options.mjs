@@ -1,5 +1,5 @@
 const levels=['minimal','low','medium','high','xhigh','max']
-export const efforts=['default','enabled','disabled','lowest','highest',...levels]
+export const efforts=['default','enabled','disabled','off','lowest','highest',...levels]
 
 export function tokens(value){
   const match=/^(\d+(?:\.\d+)?)([km]?)$/i.exec(String(value).trim())
@@ -17,7 +17,7 @@ export function observe(conn,event){
 function option(conn,id){return conn.options?.find(o=>o.id===id)}
 function values(o){return (o?.options||[]).map(x=>String(x.value))}
 export function capabilities(conn){
-  const thought=option(conn,'thought_level'),window=option(conn,'context_window')
+  const thought=option(conn,'reasoning_effort')??option(conn,'thought_level'),window=option(conn,'context_window')
   const model=conn.models.find(m=>m.id===conn.current)
   const declared=model?.efforts||[]
   const choices=values(thought).filter(x=>!levels.includes(x)||!declared.length||declared.includes(x))
@@ -58,7 +58,7 @@ export async function configure(conn,preferences){
     const ranked=levels.filter(x=>caps.efforts.includes(x))
     const value=effort==='highest'?ranked.at(-1):effort==='lowest'?ranked[0]:effort
     if(!value||!caps.efforts.includes(value))return error('effort_unsupported',effort)
-    changes.push(['thought_level',value])
+    changes.push([option(conn,'reasoning_effort')?'reasoning_effort':'thought_level',value])
   }
   let desired
   if(window!=='default'){

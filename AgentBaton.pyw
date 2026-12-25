@@ -190,6 +190,8 @@ class Settings(tk.Tk):
         routing = ttk.Frame(self.tabs, padding=24)
         self.orders = {
             "自动（优先已启用的 CodeBuddy）": [],
+            "DeepSeek Harness → CodeBuddy": ["dsh", "codebuddy"],
+            "CodeBuddy → DeepSeek Harness": ["codebuddy", "dsh"],
         }
         label(routing, "默认 CLI 与调用顺序").pack(anchor="w")
         self.order = ttk.Combobox(routing, values=list(self.orders), state="readonly", width=42)
@@ -311,7 +313,7 @@ class Settings(tk.Tk):
         policy = settings.get("routing", {})
         priority = policy.get("priority", [])
         first = priority[0] if priority else None
-        self.order.current(0)
+        self.order.current({"dsh": 1, "codebuddy": 2}.get(first, 0))
         self.fallback.set(policy.get("autoFallback", False))
         self.match.current(int(policy.get("modelMatch") == "exact"))
         self.ambiguity.current(int(policy.get("ambiguousModel") == "prefer_default"))

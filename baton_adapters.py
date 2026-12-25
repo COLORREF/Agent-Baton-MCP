@@ -308,4 +308,70 @@ class CodeBuddyPage(ttk.Frame):
         self.app.run("正在查询可用模型…", lambda: query_models(command, selected=selected), done)
 
 
-ADAPTERS = (CodeBuddyPage,)
+class DeepSeekPage(ttk.Frame):
+    key, title = "dsh", "DeepSeek Harness"
+
+    def __init__(self, app):
+        super().__init__(app.tabs, padding=22)
+        self.enabled = tk.BooleanVar(self)
+        self.entry = tk.StringVar(self)
+        self.model = tk.StringVar(self)
+        self.effort = tk.StringVar(self)
+        self.dialogs = tk.BooleanVar(self)
+        ttk.Checkbutton(self, text="启用 DeepSeek Harness", variable=self.enabled).pack(anchor="w")
+        label(self, "DSH 程序入口").pack(anchor="w", pady=(18, 6))
+        row = ttk.Frame(self)
+        row.pack(fill="x")
+        ttk.Entry(row, textvariable=self.entry).pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="浏览…", command=self.browse).pack(side="left", padx=6)
+        Hint(self, "选择官方 @deepseek-ai/dsh 包中的 lib/bin.js 或 dsh.exe。使用 ACP 模式，凭据由 DSH 管理。").pack(fill="x", pady=8)
+        self.node_path = tk.StringVar(self)
+        label(self, "DSH 专用 Node.js（可选）").pack(anchor="w")
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=6)
+        ttk.Entry(row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
+        Hint(self, "JS 入口留空此项时沿用 MCP 的 Node.js。请按 DSH 版本要求选择运行环境。").pack(fill="x")
+        label(self, "默认模型 ID").pack(anchor="w")
+        ttk.Entry(self, textvariable=self.model).pack(fill="x", pady=6)
+        Hint(self, "留空沿用原生模型。可用 baton_models 查询模型与思考等级。").pack(fill="x")
+        label(self, "思考等级").pack(anchor="w", pady=(16, 6))
+        ttk.Combobox(self, textvariable=self.effort, state="readonly",
+                     values=("default", "off", "lowest", "highest", "minimal", "low", "medium", "high", "xhigh", "max")).pack(anchor="w")
+        ttk.Separator(self).pack(fill="x", pady=18)
+        label(self, "会话权限 · 由 DSH 管理").pack(anchor="w")
+        Hint(self, "ACP 不提供权限模式切换。收到审批请求时由你逐项批准或拒绝。").pack(fill="x", pady=6)
+        ttk.Checkbutton(self, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").pack(anchor="w")
+
+    def browse_node(self):
+        path = filedialog.askopenfilename(parent=self, filetypes=[("Node.js", "node.exe")])
+        if path:
+            self.node_path.set(path)
+
+    def browse(self):
+        path = filedialog.askopenfilename(parent=self, filetypes=[("DSH", "*.exe *.js *.mjs *.cjs")])
+        if path:
+            self.entry.set(path)
+
+    def load(self, data):
+        cfg = data.get(self.key, {})
+        self.enabled.set(cfg.get("enabled", False))
+        self.node_path.set(cfg.get("nodePath", ""))
+        self.entry.set(cfg.get("entry") or "runtime/dsh/lib/bin.js")
+        self.model.set(cfg.get("defaultModel", ""))
+        self.effort.set(cfg.get("defaultEffort", "default"))
+        self.dialogs.set(cfg.get("approvalDialog", True))
+
+    def apply(self, data):
+        entry = self.entry.get().strip()
+        path = resolve(entry)
+        if self.enabled.get() and (not path.is_file() or path.suffix.lower() not in (".js", ".mjs", ".cjs", ".exe")):
+            raise ValueError("请选择有效的 DSH 程序入口。")
+        runtime = self.node_path.get().strip()
+        if runtime and (not Path(runtime).is_absolute() or not Path(runtime).is_file() or Path(runtime).name.lower() != "node.exe"):
+            raise ValueError("请选择有效的 DSH 专用 node.exe。")
+        data.setdefault(self.key, {}).update(enabled=self.enabled.get(), entry=entry, nodePath=runtime,
+            defaultModel=self.model.get().strip(), defaultEffort=self.effort.get(), approvalDialog=self.dialogs.get())
+
+
+ADAPTERS = (CodeBuddyPage, DeepSeekPage)
