@@ -21,7 +21,8 @@ class Storage(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        for mock in (patch.object(Path, "home", return_value=self.home),
+        for mock in (patch.object(store, "default_root", return_value=self.home / ".agent-baton"),
+                     patch.object(Path, "home", return_value=self.home),
                      patch.object(store, "active_hosts", return_value=set())):
             mock.start()
             self.addCleanup(mock.stop)
@@ -51,54 +52,38 @@ class Storage(unittest.TestCase):
         self.root = custom
         self.host(1, legacy=True)
         self.host(2)
-        self.assertEqual(sum(i.movable for i in store.inventory(custom)), 1)
+        items = store.inventory(custom)
+        self.assertEqual({i.path.name for i in items}, {"cli-setup", f"{2:024x}"})
+        self.assertTrue(all(i.movable for i in items))
 
-    def test_restore_and_purge(self):
-        for legacy in (True, False):
-            path = self.host(2, "turn_ended", legacy)
-            original = (path / "runs.json").read_bytes()
-            item, = store.inventory(self.root)
-            self.assertIn("Demo", item.title)
-            self.assertEqual(item.count, 1)
-            with self.assertRaises(ValueError):
-                store.change(self.root, item, "purge")
-            store.change(self.root, item, "archive")
-            self.assertFalse(path.exists())
-            archived, = store.inventory(self.root)
-            self.assertTrue(archived.archived)
-            store.change(self.root, archived, "restore")
-            self.assertEqual((path / "runs.json").read_bytes(), original)
-            store.change(self.root, item, "archive")
-            store.change(self.root, archived, "purge")
-            self.assertEqual(store.inventory(self.root), [])
+    def test_unified_inventory_and_recycle(self):
+        self.host(1, "turn_ended")
+        self.host(2, legacy=True)
+        for name in ("credentials", "backups", "cli-setup", "trash"):
+            (self.root / name).mkdir()
+        (self.root / "credentials/web-one.txt").touch()
+        (self.root / "credentials/web-two.txt").touch()
+        (self.root / "web-test.txt").touch()
+        items = store.inventory(self.root)
+        self.assertEqual(len(items), 8)
+        with patch.object(store, "recycle") as recycle:
+            for item in items:
+                store.clean(self.root, item)
+                recycle.assert_called_with(item.path)
+            self.assertEqual(recycle.call_count, 8)
 
-    def test_protected_and_conflicts(self):
+    def test_revalidate(self):
         path = self.host(1, legacy=True)
         item, = store.inventory(self.root)
-        self.assertTrue(item.movable)
         with patch.object(store, "active_hosts", return_value={path.name}):
             with self.assertRaises(ValueError):
-                store.change(self.root, item, "archive")
+                store.clean(self.root, item)
         with patch.object(store, "active_hosts", return_value=None):
             self.assertFalse(store.inventory(self.root)[0].movable)
-        store.change(self.root, item, "archive")
-        archived, = store.inventory(self.root)
-        new = self.host(1)
+        (path / "extra").touch()
         with self.assertRaises(ValueError):
-            store.change(self.root, archived, "restore")
-        (new / "key").write_bytes(b"invalid")
-        self.host(2, "running")
-        self.host(3, "needs_input")
-        (self.host(4) / "runs.json").write_bytes(b"broken")
-        (self.host(5) / "extra").write_bytes(b"unknown")
-        (self.root / "web-private.txt").write_bytes(b"private")
-        (self.root / "backups").mkdir()
-        (self.root / "pending-test").touch()
-        (archived.path / "extra").touch()
-        self.assertFalse(any(i.movable for i in store.inventory(self.root)))
-        with self.assertRaises(ValueError):
-            store.change(self.root, archived, "purge")
-        self.assertTrue((archived.path / "key").exists())
+            store.clean(self.root, item)
+        self.assertTrue((path / "key").exists())
 
     def test_links_are_not_followed(self):
         key = self.host(7) / "key"

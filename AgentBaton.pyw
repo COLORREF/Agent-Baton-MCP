@@ -395,7 +395,7 @@ class Settings(tk.Tk):
             page.apply(data)
         self.data.apply(data)
         if data.get("dataDir", "") != self.data.original:
-            old = self.data.original or str(Path.home() / ".agent-baton")
+            old = self.data.original or str(ROOT / ".agent-baton")
             new = self.data.target()
             if not messagebox.askyesno("切换数据目录", f"原目录  {old}\n新目录  {new}\n\n"
                     "请先结束已有任务。重启 MCP 后使用新目录，原目录中的历史、备份和密码不会移动或删除。"

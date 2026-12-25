@@ -28,7 +28,7 @@ export const entry=path.resolve(path.dirname(file),cfg.entry||'runtime/codebuddy
 export const idle=Math.max(1,Number(settings.idleMinutes)||90)*60000
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
 const tag=hash(os.homedir()+file+snapshot+process.execPath).slice(0,24)
-const home=path.join(os.homedir(),'.agent-baton')
+const home=path.join(path.dirname(file),'.agent-baton')
 function dataRoot(value){
   if(value===undefined||value==='')return home
   if(typeof value!=='string'||!path.isAbsolute(value)||value.split(/[\\/]/).includes('..')||

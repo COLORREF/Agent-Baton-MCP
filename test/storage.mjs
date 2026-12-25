@@ -8,13 +8,14 @@ import {setTimeout as delay} from 'node:timers/promises'
 
 test('default location keeps old histories and creates no state during inspection',async t=>{
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'baton-dir-'))
-  const file=path.join(home,'package.json')
+  const install=fs.mkdtempSync(path.join(home,'install-'))
+  const file=path.join(install,'package.json')
   const env={...process.env,USERPROFILE:home,HOME:home,BATON_CONFIG:file}
   const save=baton=>fs.writeFileSync(file,JSON.stringify({baton}))
   const run=code=>execFileSync(process.execPath,['--input-type=module','-e',code],
     {env,encoding:'utf8',windowsHide:true,timeout:10000,stdio:'pipe'}).trim()
   const inspect=()=>run("import {dir} from './src/config.mjs';console.log(dir)")
-  const base=path.join(home,'.agent-baton')
+  const base=path.join(install,'.agent-baton')
   t.after(()=>fs.rmSync(home,{recursive:true,force:true,maxRetries:4}))
   save({dataDir:'relative'})
   assert.throws(inspect,/dataDir/)

@@ -5,14 +5,18 @@ import os
 from pathlib import Path
 import re
 import stat
+from baton_recycle import recycle
 
 TAG = re.compile(r"[0-9a-f]{24}")
-TERMINAL = {"turn_ended", "interrupted", "cancelled", "incomplete"}
-PROTECTED = {"backups": "升级备份 · 可能含密码", "credentials": "网页密码文件",
+TITLES = {"backups": "升级备份 · 可能含密码", "credentials": "网页密码文件",
              "cli-setup": "登录和模型查询"}
 
 
 def default_root():
+    return Path(__file__).resolve().parent / ".agent-baton"
+
+
+def legacy_root():
     return Path.home() / ".agent-baton"
 
 
@@ -63,47 +67,63 @@ class Item:
     count: int = 0
     size: int = 0
     stamp: tuple = ()
-    archived: bool = False
 
     @property
     def movable(self):
-        return bool(self.stamp) and self.status in ("可移入回收站", "已回收")
+        return self.status == "可清理"
 
 
-def inspect_host(folder, active, archived=False):
+def inspect_item(path, active, host=False):
     try:
-        info = plain(folder)
-        if not stat.S_ISDIR(info.st_mode) or not TAG.fullmatch(folder.name):
-            return Item(folder, "无法识别")
-        files = {p.name: p for p in folder.iterdir()}
-        if set(files) not in ({"key"}, {"key", "runs.json"}):
-            return Item(folder, "含其他文件或写入中")
+        plain(path)
+        name = path.name
+        title = TITLES.get(name, name)
+        if path.parent.name in ("credentials", "backups"):
+            title = TITLES[path.parent.name]
+        status = "可清理"
+        count = 0
+        if host:
+            title = "通信密钥 · 无任务"
+            if active is None or name in active:
+                status = "请先停止服务"
+            check_folder(path)
+            journal = path / "runs.json"
+            if journal.exists():
+                title = "任务历史"
+                info = plain(journal)
+                if stat.S_ISREG(info.st_mode) and info.st_size <= 16 * 1024 * 1024:
+                    try:
+                        runs = json.loads(journal.read_text("utf-8"))
+                        if isinstance(runs, list) and all(isinstance(r, dict) for r in runs):
+                            count = len(runs)
+                            projects = {Path(r["cwd"]).name for r in runs if isinstance(r.get("cwd"), str)}
+                            project = next(iter(projects)) if len(projects) == 1 else "任务历史"
+                            title = f"{project[:15]} · {count} 条"
+                    except (ValueError, RecursionError):
+                        title = "历史记录异常"
+        elif name.startswith("pending-"):
+            title = "审批定位"
+            if active or active is None:
+                status = "请先停止服务"
+        elif name.startswith("web-") and name.endswith(".txt"):
+            title = "网页密码文件"
+        elif name == "trash":
+            title = "旧版回收站"
+
         stamp = []
-        for name, file in sorted(files.items()):
-            meta = plain(file)
-            if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1 or (name == "key" and meta.st_size != 32):
-                return Item(folder, "文件异常")
-            stamp.append((name, meta.st_ino, meta.st_mtime_ns, meta.st_size))
-        count, title = 0, "通信密钥 · 无任务"
-        if "runs.json" in files:
-            if files["runs.json"].stat().st_size > 16 * 1024 * 1024:
-                return Item(folder, "超大历史 · 请手动检查")
-            runs = json.loads(files["runs.json"].read_text("utf-8"))
-            if not isinstance(runs, list) or any(not isinstance(r, dict) or not r.get("run_id")
-                                                 or r.get("state") not in TERMINAL for r in runs):
-                return Item(folder, "任务未结束或记录异常")
-            count = len(runs)
-            projects = {Path(r["cwd"]).name for r in runs if isinstance(r.get("cwd"), str)}
-            project = next(iter(projects)) if len(projects) == 1 else "任务历史"
-            title = f"{project[:15]} · {count} 条"
-        status = "已回收" if archived else "可移入回收站"
-        if active is None:
-            status = "无法确认服务状态"
-        elif folder.name in active:
-            status = "服务运行中"
-        return Item(folder, title, status, count, sum(s[-1] for s in stamp), tuple(stamp), archived)
-    except (OSError, ValueError, RecursionError, TypeError):
-        return Item(folder, "不可读、链接或记录异常")
+        def collect(file):
+            info = plain(file)
+            directory = stat.S_ISDIR(info.st_mode)
+            if not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+                raise ValueError("特殊文件")
+            stamp.append((str(file.relative_to(path)), info.st_ino, info.st_mtime_ns, 0 if directory else info.st_size))
+            if directory:
+                for child in sorted(file.iterdir()):
+                    collect(child)
+        collect(path)
+        return Item(path, title, status, count, sum(s[-1] for s in stamp), tuple(stamp))
+    except (OSError, ValueError, RecursionError):
+        return Item(path, "链接或无法读取")
 
 
 def inventory(root):
@@ -112,60 +132,41 @@ def inventory(root):
         return []
     active = active_hosts()
     items = []
-
-    def visit(folder, archived=False):
-        try:
-            if not stat.S_ISDIR(plain(folder).st_mode):
-                raise ValueError()
-            children = list(folder.iterdir())
-        except (OSError, ValueError):
-            items.append(Item(folder, "无法检查此目录"))
-            return
-        for child in children:
-            name = child.name
-            if folder == root and name in ("hosts", "trash"):
-                visit(child, name == "trash")
-            elif folder == root / "trash" and (name == "hosts" or name == "legacy" and root == default_root()):
-                visit(child, True)
-            elif TAG.fullmatch(name) and folder != root / "trash" and (folder != root or root == default_root()):
-                items.append(inspect_host(child, active, archived))
-            else:
-                title = PROTECTED.get(name, "其他文件或目录")
-                if name.startswith("pending-"):
-                    title = "待审批定位文件"
-                if name.startswith("web-") and name.endswith(".txt"):
-                    title = "旧版网页密码文件"
-                items.append(Item(child, title))
-    visit(root)
+    dedicated = root in (default_root(), legacy_root())
+    for path in root.iterdir():
+        name = path.name
+        if name in ("credentials", "backups"):
+            try:
+                check_folder(path)
+                children = list(path.iterdir())
+                if children:
+                    items.extend(inspect_item(child, active) for child in children)
+                else:
+                    items.append(inspect_item(path, active))
+            except (OSError, ValueError):
+                items.append(Item(path, "无法检查目录"))
+        elif name == "hosts":
+            try:
+                check_folder(path)
+                for child in path.iterdir():
+                    if TAG.fullmatch(child.name):
+                        items.append(inspect_item(child, active, True))
+                    elif dedicated:
+                        items.append(inspect_item(child, active))
+            except (OSError, ValueError):
+                items.append(Item(path, "无法检查宿主目录"))
+        elif dedicated or name in TITLES or name == "trash" or re.fullmatch(r"pending-[a-f0-9]{64}", name):
+            items.append(inspect_item(path, active, bool(TAG.fullmatch(name))))
     return sorted(items, key=lambda x: max((s[2] for s in x.stamp), default=0), reverse=True)
 
 
-def change(root, item, action):
-    """Revalidate a single selection after confirmation. Never replace existing data."""
-    if not item.movable or action not in (("restore", "purge") if item.archived else ("archive",)):
-        raise ValueError("此项受保护。")
-    src = item.path
-    name = src.name
-    if not TAG.fullmatch(name):
-        raise ValueError("无效的记录目录。")
-    legacy = src.parent in (root, root / "trash/legacy")
-    live = (root if legacy else root / "hosts") / name
-    trash = root / "trash" / ("legacy" if legacy else "hosts") / name
-    if (legacy and root != default_root()) or src != (trash if item.archived else live):
-        raise ValueError("选择的目录已改变，请刷新。")
-    dst = live if item.archived else trash
-    check_folder(src)
-    check_folder(dst.parent)
-    if inspect_host(src, active_hosts(), item.archived) != item:
-        raise ValueError("记录或服务状态已改变，请刷新。")
-    if action == "purge":
-        for filename, *_ in item.stamp:
-            (src / filename).unlink()
-        src.rmdir()
-        return
-    if action == "restore" and any(os.path.lexists(p) for p in (root / name, root / "hosts" / name)):
-        raise ValueError("同一配置已有新记录，已保留两份数据，请手动核对。")
-    if os.path.lexists(dst):
-        raise ValueError("目标已存在，未覆盖。请先检查回收站。")
-    dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    src.rename(dst)
+def clean(root, selected):
+    check_folder(root)
+    if not selected.movable or selected.path.parent not in (root, root / "hosts", root / "credentials", root / "backups"):
+        raise ValueError("请先停止服务或检查目录。")
+    check_folder(selected.path.parent)
+    host = selected.path.parent in (root, root / "hosts") and bool(TAG.fullmatch(selected.path.name))
+    current = inspect_item(selected.path, active_hosts(), host)
+    if current != selected:
+        raise ValueError("数据或服务状态已变化，请刷新。")
+    recycle(selected.path)
