@@ -125,7 +125,7 @@ export class CodeBuddy {
       }
       throw Error('ACP stream ended without a result')
     }
-    await rpc('initialize',{protocolVersion:1,clientInfo:{name:'agent-baton',version:'0.8.0'},clientCapabilities:{}})
+    await rpc('initialize',{protocolVersion:1,clientInfo:{name:'agent-baton',version:'0.8.1'},clientCapabilities:{}})
     return {rpc,control}
   }
   async session(sessionId){
