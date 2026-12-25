@@ -59,7 +59,7 @@ def workspace():
 
 
 def cli_env():
-    return {**os.environ, "DISABLE_AUTOUPDATER": "1", "CODEBUDDY_FORCE_LITE_WB_BUNDLE": "0"}
+    return {**os.environ, "DISABLE_AUTOUPDATER": "1"}
 
 
 def query_models(command, selected=""):

@@ -139,7 +139,6 @@ async function execute(run,conn,message,app,shouldOpen){
       }
     })
     show()
-    app.checkResult?.(result,text)
     const reason=result?.stopReason
     update(run,reason==='cancelled'?'cancelled':reason==='end_turn'?'turn_ended':'incomplete',
       {reason,summary:text,failed_tools:failed.size,reported_diffs:[...files].slice(0,60)})

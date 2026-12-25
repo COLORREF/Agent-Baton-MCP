@@ -25,7 +25,6 @@ export class CodeBuddy {
   constructor(cwd,cfg=defaultConfig){
     this.options=cfg
     this.entry=entry
-    this.env={CODEBUDDY_FORCE_LITE_WB_BUNDLE:'0'}
     this.login=login
     this.authError=login
     this.cwd=cwd
@@ -47,7 +46,7 @@ export class CodeBuddy {
     if(!persist)args.push('--no-session-persistence')
     this.child=spawn(process.execPath,args,{
       cwd:this.cwd,windowsHide:!visible,detached:visible,stdio:visible?['ignore','ignore','ignore','ipc']:'ignore',
-      env:{...process.env,...this.env,SERVER__HOST:host,CODEBUDDY_GATEWAY_PASSWORD:this.password,DISABLE_AUTOUPDATER:'1'}
+      env:{...process.env,SERVER__HOST:host,CODEBUDDY_GATEWAY_PASSWORD:this.password,DISABLE_AUTOUPDATER:'1'}
     })
     this.child.on('error',()=>{this.dead=true})
     this.child.on('exit',()=>{this.dead=true})

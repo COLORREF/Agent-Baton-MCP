@@ -5,7 +5,6 @@ import {capabilities,switchModel} from './options.mjs'
 const [entry,cwd,selected]=process.argv.slice(2)
 const app=new CodeBuddy(cwd,{})
 app.entry=entry
-app.env={CODEBUDDY_FORCE_LITE_WB_BUNDLE:process.env.CODEBUDDY_FORCE_LITE_WB_BUNDLE}
 const timer=setTimeout(()=>{app.stop();process.exit(1)},90000)
 try{
   await app.start({persist:false})
