@@ -24,7 +24,13 @@
 
 ## DeepSeek Harness
 
-安装[官方 DSH](https://github.com/deepseek-ai/deepseek-harness)并配置原生账号或 API 凭据。在助手页启用，选择 `node_modules/@deepseek-ai/dsh/lib/bin.js` 或原生 `dsh.exe`，不要选择 npm 的 .cmd。JS 入口默认沿用 MCP 的 Node.js，也可单独指定 `baton.dsh.nodePath`。实测 @deepseek-ai/dsh 0.3.0-rc.4 需要 ^24.22.3 或 >=26.13.1。
+安装[官方 DSH](https://github.com/deepseek-ai/deepseek-harness)并在助手页启用。启动方式有三种。
+
+- **自动检测桌面版**（默认，`entry` 留空）依次检查当前用户的 LocalAppData\\Programs 和系统 Program Files 下的 DeepSeek Harness 安装目录，使用 `resources/runtime/cli/bin/dsh.cmd`。
+- **指定 dsh.cmd** 适合安装在其他位置的桌面版。启动器使用桌面版自带的 Electron 和运行环境，无需设置 DSH 专用 Node.js。
+- **自定义 JS / EXE** 选择 `node_modules/@deepseek-ai/dsh/lib/bin.js` 或原生 `dsh.exe`。JS 默认沿用 MCP 的 Node.js，亦可指定 `baton.dsh.nodePath`。旧版已保存的自定义路径继续有效。
+
+点击“获取模型”查询当前入口的实际 ACP 目录，按供应商与模型名称选择。保存的是 ACP 给出的完整模型值，留空沿用原生设置。查询可能创建空会话，不发送推理消息。桌面版和独立入口均使用 ACP 配置。若桌面可见的自定义供应商没有列出，请检查 DSH 的 ACP 配置、对应的凭据引用及启动 Codex 的环境。更新后重新查询，已运行的宿主请先停止并重启。
 
 以 `--profile acp` 启动[官方 ACP 服务](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)。使用 `baton_models` 查询完整模型值，默认模型留空时沿用 DSH 设置。支持 `reasoning_effort`，按实际返回档位验证。ACP 不提供上下文大小和权限模式切换，审批由本机用户逐项处理。DSH 无 baton_open 和网页密码设置。
 

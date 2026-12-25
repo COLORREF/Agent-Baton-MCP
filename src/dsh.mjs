@@ -5,11 +5,17 @@ import path from 'node:path'
 import {settings,root} from './config.mjs'
 import {observe} from './options.mjs'
 
+export function desktopLauncher(){
+  return [process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'Programs'),process.env.ProgramFiles]
+    .filter(Boolean).map(base=>path.join(base,'DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'))
+    .find(file=>fs.statSync(file,{throwIfNoEntry:false})?.isFile())
+}
+
 // One ACP server per workspace. Route notifications by session, replies by RPC id.
 export class DeepSeek {
-  constructor(cwd){
+  constructor(cwd,options=settings.dsh){
     this.cwd=cwd
-    this.options={...settings.dsh,openWeb:false}
+    this.options={...options,openWeb:false}
     this.calls=new Map()
     this.sessions=new Map()
     this.sequence=0
@@ -17,14 +23,23 @@ export class DeepSeek {
 
   async start(){
     if(!this.options.enabled)throw Error('请在 DeepSeek Harness 页启用助手。')
-    const entry=path.resolve(root,this.options.entry||'runtime/dsh/lib/bin.js')
-    if(!fs.statSync(entry,{throwIfNoEntry:false})?.isFile()||!/\.(?:[cm]?js|exe)$/i.test(entry))
-      throw Error('请指定官方 dsh 的 lib/bin.js 或 dsh.exe。')
-    const js=!entry.toLowerCase().endsWith('.exe')
-    if(js&&this.options.nodePath&&!path.isAbsolute(this.options.nodePath))throw Error('请填写 DSH Node.js 绝对路径。')
-    this.child=spawn(js?(this.options.nodePath||process.execPath):entry,[...(js?[entry]:[]),'--profile','acp'],{
-      cwd:this.cwd,windowsHide:true,stdio:['pipe','pipe','ignore']
-    })
+    const auto=!this.options.entry
+    const entry=auto?desktopLauncher():path.resolve(root,this.options.entry)
+    if(!entry||!fs.statSync(entry,{throwIfNoEntry:false})?.isFile())
+      throw Error('未找到 DeepSeek Harness，请检查桌面安装位置或手动选择入口。')
+    const launch={cwd:this.cwd,windowsHide:true,stdio:['pipe','pipe','ignore']}
+    if(process.platform==='win32'&&path.basename(entry).toLowerCase()==='dsh.cmd'){
+      // Never interpolate project paths, model ids or prompts into a shell command.
+      this.child=spawn(path.join(process.env.SystemRoot,'System32','cmd.exe'),
+        ['/d','/v:off','/s','/c','""%BATON_DSH_CMD%" --profile acp"'],{
+          ...launch,windowsVerbatimArguments:true,env:{...process.env,BATON_DSH_CMD:entry}
+        })
+    }else{
+      if(!/\.(?:[cm]?js|exe)$/i.test(entry))throw Error('请选择 dsh.cmd、JS 或 EXE 入口。')
+      const js=!entry.toLowerCase().endsWith('.exe')
+      if(js&&this.options.nodePath&&!path.isAbsolute(this.options.nodePath))throw Error('请填写 DSH Node.js 绝对路径。')
+      this.child=spawn(js?(this.options.nodePath||process.execPath):entry,[...(js?[entry]:[]),'--profile','acp'],launch)
+    }
     const fail=()=>this.stop()
     this.child.once('error',fail).once('close',fail)
     this.child.stdin.on('error',fail)
@@ -88,7 +103,9 @@ export class DeepSeek {
     const options=result.configOptions||[]
     const model=options.find(o=>o.id==='model')
     if(!sessionId||!model?.currentValue)throw Error('DSH 未返回会话或模型配置，请检查 ACP 版本。')
-    const models=model.options.flatMap(o=>o.options??[o]).map(o=>({id:o.value,name:o.name||o.value}))
+    const models=model.options.flatMap(group=>(group.options??[group]).map(o=>({
+      id:o.value,name:o.name||o.value,provider:group.group,providerName:group.options?group.name:undefined
+    })))
     const conn={sessionId,options,models,current:model.currentValue,
       control:async message=>this.write(message),
       rpc:async(method,params,handler)=>{

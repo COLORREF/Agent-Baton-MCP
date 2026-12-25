@@ -8,7 +8,7 @@ import tkinter as tk
 from baton_widgets import Hint
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from baton_cli import ROOT, resolve, node, query_models, account_request
+from baton_cli import ROOT, resolve, node, query_models, account_request, query_dsh
 from baton_storage import check_folder
 
 
@@ -313,28 +313,44 @@ class DeepSeekPage(ttk.Frame):
 
     def __init__(self, app):
         super().__init__(app.tabs, padding=22)
+        self.app = app
         self.enabled = tk.BooleanVar(self)
         self.entry = tk.StringVar(self)
+        self.node_path = tk.StringVar(self)
         self.model = tk.StringVar(self)
         self.effort = tk.StringVar(self)
         self.dialogs = tk.BooleanVar(self)
+        self.mode = tk.StringVar(self)
+        self.choices = {}
         ttk.Checkbutton(self, text="启用 DeepSeek Harness", variable=self.enabled).pack(anchor="w")
-        label(self, "DSH 程序入口").pack(anchor="w", pady=(18, 6))
         row = ttk.Frame(self)
-        row.pack(fill="x")
-        ttk.Entry(row, textvariable=self.entry).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="浏览…", command=self.browse).pack(side="left", padx=6)
-        Hint(self, "选择官方 @deepseek-ai/dsh 包中的 lib/bin.js 或 dsh.exe。使用 ACP 模式，凭据由 DSH 管理。").pack(fill="x", pady=8)
-        self.node_path = tk.StringVar(self)
-        label(self, "DSH 专用 Node.js（可选）").pack(anchor="w")
-        row = ttk.Frame(self)
-        row.pack(fill="x", pady=6)
-        ttk.Entry(row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
-        Hint(self, "JS 入口留空此项时沿用 MCP 的 Node.js。请按 DSH 版本要求选择运行环境。").pack(fill="x")
-        label(self, "默认模型 ID").pack(anchor="w")
-        ttk.Entry(self, textvariable=self.model).pack(fill="x", pady=6)
-        Hint(self, "留空沿用原生模型。可用 baton_models 查询模型与思考等级。").pack(fill="x")
+        row.pack(fill="x", pady=(14, 6))
+        label(row, "启动方式  ").pack(side="left")
+        self.modes = ttk.Combobox(row, state="readonly", textvariable=self.mode, width=32,
+            values=("自动检测桌面版（推荐）", "指定 dsh.cmd", "自定义 JS / EXE 入口"))
+        self.modes.pack(side="left")
+        self.info = Hint(self)
+        self.info.pack(fill="x")
+        self.entry_row = ttk.Frame(self)
+        self.entry_row.pack(fill="x", pady=6)
+        self.entry_box = ttk.Entry(self.entry_row, textvariable=self.entry)
+        self.entry_box.pack(side="left", fill="x", expand=True)
+        self.pick = ttk.Button(self.entry_row, text="浏览…", command=self.browse)
+        self.pick.pack(side="left", padx=6)
+        self.runtime_row = ttk.Frame(self)
+        label(self.runtime_row, "专用 Node.js  ").pack(side="left")
+        ttk.Entry(self.runtime_row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
+        ttk.Button(self.runtime_row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
+        self.model_row = ttk.Frame(self)
+        self.model_row.pack(fill="x", pady=(12, 6))
+        label(self.model_row, "默认模型  ").pack(side="left")
+        self.models = ttk.Combobox(self.model_row, textvariable=self.model)
+        self.models.pack(side="left", fill="x", expand=True)
+        ttk.Button(self.model_row, text="获取模型", command=self.fetch).pack(side="left", padx=6)
+        Hint(self, "留空沿用原生模型。只查询 ACP 可用模型，可能创建空会话。缺少供应商时请检查 ACP 凭据。").pack(fill="x")
+        self.modes.bind("<<ComboboxSelected>>", self.sync)
+        for var in (self.entry, self.node_path):
+            var.trace_add("write", self.invalidate)
         label(self, "思考等级").pack(anchor="w", pady=(16, 6))
         ttk.Combobox(self, textvariable=self.effort, state="readonly",
                      values=("default", "off", "lowest", "highest", "minimal", "low", "medium", "high", "xhigh", "max")).pack(anchor="w")
@@ -348,30 +364,114 @@ class DeepSeekPage(ttk.Frame):
         if path:
             self.node_path.set(path)
 
+    @staticmethod
+    def desktop():
+        for key, sub in (("LOCALAPPDATA", "Programs"), ("ProgramFiles", "")):
+            if os.getenv(key):
+                path = Path(os.environ[key]) / sub / "DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd"
+                if path.is_file():
+                    return str(path)
+        return ""
+
+    def model_id(self):
+        text = self.model.get().strip()
+        return self.choices.get(text, text)
+
+    def invalidate(self, *_):
+        if self.choices:
+            self.model.set(self.model_id())
+            self.choices.clear()
+            self.models.configure(values=())
+
+    def sync(self, event=None):
+        mode = self.modes.current()
+        self.invalidate()
+        self.runtime_row.pack_forget()
+        if mode == 2:
+            self.runtime_row.pack(fill="x", before=self.model_row, pady=4)
+        self.entry_box.configure(state="readonly" if mode == 0 else "normal")
+        self.pick.configure(state="disabled" if mode == 0 else "normal")
+        if mode == 0:
+            self.entry.set(self.desktop())
+        elif event:
+            self.entry.set(self.desktop() if mode == 1 else "")
+        self.info.set_text([
+            "使用桌面版自带的 dsh.cmd，无需另选 Node.js。" if self.entry.get() else "未检测到桌面版，请手动指定入口。",
+            "选择可信的桌面版 dsh.cmd，使用桌面运行环境。",
+            "选择 lib/bin.js 或 dsh.exe。JS 未指定专用 Node.js 时沿用 MCP 的运行环境。"
+        ][mode])
+
     def browse(self):
-        path = filedialog.askopenfilename(parent=self, filetypes=[("DSH", "*.exe *.js *.mjs *.cjs")])
+        types = "*.cmd" if self.modes.current() == 1 else "*.exe *.js *.mjs *.cjs"
+        path = filedialog.askopenfilename(parent=self, filetypes=[("DSH", types)])
         if path:
             self.entry.set(path)
 
+    def launch(self, validate):
+        mode = self.modes.current()
+        entry = self.entry.get().strip()
+        path = resolve(entry)
+        runtime = self.node_path.get().strip() if mode == 2 and path.suffix.lower() != ".exe" else ""
+        if validate:
+            valid = path.name.lower() == "dsh.cmd" if mode != 2 else path.suffix.lower() in (".js", ".mjs", ".cjs", ".exe")
+            if not valid or not path.is_file():
+                raise ValueError("未找到有效的 DSH 入口，请检查启动方式和路径。")
+            if runtime and (not Path(runtime).is_absolute() or not Path(runtime).is_file() or Path(runtime).name.lower() != "node.exe"):
+                raise ValueError("请选择有效的 DSH 专用 node.exe。")
+        return (entry if mode else "", runtime)
+
+    def fetch(self):
+        launch = self.launch(True)
+        runtime = node(self.app.node_path.get().strip())
+
+        def done(result):
+            if launch != self.launch(False):
+                self.app.status.set("入口已变更，请重新获取模型。")
+                return
+            self.populate(result)
+
+        self.app.run("正在查询 DSH 的供应商和模型…", lambda: query_dsh(runtime, *launch), done)
+
+    def populate(self, result):
+        selected = self.model_id()
+        self.choices = {}
+        groups = set()
+        for item in result["models"]:
+            provider = item.get("provider") or item.get("providerName") or "DSH"
+            groups.add(provider)
+            name = f"{provider}  /  {item['name']}"
+            if name in self.choices:
+                name += f"  ·  {item['id']}"
+            self.choices[name] = item["id"]
+        self.models.configure(values=["", *self.choices])
+        self.model.set(next((k for k, v in self.choices.items() if v == selected), selected))
+        count = len(groups)
+        self.app.status.set(f"已获取 {count} 个供应商的 {len(self.choices)} 个模型。请选择后保存配置。")
+
     def load(self, data):
         cfg = data.get(self.key, {})
+        catalog = self.choices.copy()
+        entry = cfg.get("entry", "")
+        runtime = cfg.get("nodePath", "")
+        if self.modes.current() < 0 or (entry, runtime) != self.launch(False):
+            catalog.clear()
+        self.invalidate()
         self.enabled.set(cfg.get("enabled", False))
+        self.modes.current(0 if not entry else 1 if entry.lower().endswith(".cmd") else 2)
         self.node_path.set(cfg.get("nodePath", ""))
-        self.entry.set(cfg.get("entry") or "runtime/dsh/lib/bin.js")
-        self.model.set(cfg.get("defaultModel", ""))
+        self.entry.set(entry)
+        self.sync()
+        self.choices = catalog
+        self.models.configure(values=["", *catalog])
+        selected = cfg.get("defaultModel", "")
+        self.model.set(next((k for k, v in catalog.items() if v == selected), selected))
         self.effort.set(cfg.get("defaultEffort", "default"))
         self.dialogs.set(cfg.get("approvalDialog", True))
 
     def apply(self, data):
-        entry = self.entry.get().strip()
-        path = resolve(entry)
-        if self.enabled.get() and (not path.is_file() or path.suffix.lower() not in (".js", ".mjs", ".cjs", ".exe")):
-            raise ValueError("请选择有效的 DSH 程序入口。")
-        runtime = self.node_path.get().strip()
-        if runtime and (not Path(runtime).is_absolute() or not Path(runtime).is_file() or Path(runtime).name.lower() != "node.exe"):
-            raise ValueError("请选择有效的 DSH 专用 node.exe。")
+        entry, runtime = self.launch(self.enabled.get())
         data.setdefault(self.key, {}).update(enabled=self.enabled.get(), entry=entry, nodePath=runtime,
-            defaultModel=self.model.get().strip(), defaultEffort=self.effort.get(), approvalDialog=self.dialogs.get())
+            defaultModel=self.model_id(), defaultEffort=self.effort.get(), approvalDialog=self.dialogs.get())
 
 
 ADAPTERS = (CodeBuddyPage, DeepSeekPage)

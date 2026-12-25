@@ -11,7 +11,7 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 
 1. 准备 Windows、可执行终端命令的 Codex、Node.js 22.15+ 和带 Tkinter 的 Python 3.10+。另行安装所选助手，DSH 的 Node.js 要求取决于版本。
 2. 打开 `AgentBaton.pyw`，在“常规与接入”选择 `node.exe`（PATH 中已有可留空），按需启用适配器并保存。
-   - **DeepSeek Harness** 选择官方 `@deepseek-ai/dsh` 的 `lib/bin.js`，按需指定独立 Node.js，使用 DSH 自身的凭据。[配置步骤](docs/usage.md#deepseek-harness)
+   - **DeepSeek Harness** 默认自动检测桌面版，也可指定 `dsh.cmd` 或 JS / EXE。点击“获取模型”后按供应商和模型名称选择。[配置步骤](docs/usage.md#deepseek-harness)
    - **CodeBuddy** 选择完整版 `bin/codebuddy` 并检查账号。路径保存在本机 `package.json`。
 
 ## 等待、审批和网页登录

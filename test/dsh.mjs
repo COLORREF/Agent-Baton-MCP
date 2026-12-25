@@ -20,7 +20,7 @@ assert.deepEqual(process.argv.slice(2),['--profile','acp'])
 const send=m=>console.log(JSON.stringify({jsonrpc:'2.0',...m}))
 const pending=new Map()
 let n=0
-const configOptions=[{id:'model',currentValue:'flash',options:[{group:'deepseek',options:[{value:'flash'},{value:'pro'}]}]},
+const configOptions=[{id:'model',currentValue:'flash',options:[{group:'deepseek',options:[{value:'flash'},{value:'pro'}]},{group:'custom',name:'External',options:[{value:'alt',name:'Pro'}]}]},
   {id:'reasoning_effort',currentValue:'low',options:[{value:'low'},{value:'high'}]}]
 for await(const line of createInterface({input:process.stdin})){
   const {method,id,params:p,result}=JSON.parse(line)
@@ -55,7 +55,9 @@ for await(const line of createInterface({input:process.stdin})){
     await delay(500)
     fs.rmSync(cwd,{recursive:true,force:true,maxRetries:4})
   })
-  assert.equal((await call('models',{cwd,harness:'dsh'})).current,'flash')
+  const catalog=await call('models',{cwd,harness:'dsh'})
+  assert.equal(catalog.current,'flash')
+  assert.deepEqual(catalog.models.at(-1),{id:'alt',name:'Pro',provider:'custom',providerName:'External'})
   const a=await call('send',{cwd,message:'wait'})
   const b=await call('send',{cwd,message:'hello',model:'pro',effort:'highest'})
   assert.equal(b.model,'pro')

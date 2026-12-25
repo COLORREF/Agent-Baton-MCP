@@ -176,7 +176,7 @@ async function dispatch(name,a,signal){
           busy.delete(lock)
           return {harness,skipped,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,
             capabilities:a.details?capabilities(conn):undefined,
-            models:a.details?conn.models:conn.models.map(({id,name})=>({id,name}))}
+            models:a.details?conn.models:conn.models.map(({id,name,provider,providerName})=>({id,name,provider,providerName}))}
         }
         const defaults=a.session_id
           ?(previous?.model===conn.current?previous.preferences??{}:{})

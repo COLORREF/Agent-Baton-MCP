@@ -171,3 +171,12 @@ def account_flow(request, state, action, method, cancel):
         if state.get("loginError") or not state.get("loginPending"):
             raise ValueError("登录未完成，请重新发起浏览器授权。")
     raise ValueError("等待授权超时，请刷新账号状态或重新登录。")
+
+
+def query_dsh(runtime, entry, node_path):
+    result = sp.run([runtime, str(ROOT / "src/dsh-models.mjs"), str(workspace()), entry, node_path],
+                    cwd=ROOT, creationflags=HIDDEN, capture_output=True, timeout=140, check=True)
+    catalog = json.loads(result.stdout)
+    if not catalog.get("models"):
+        raise ValueError("未获取到模型。请检查 DSH 入口、运行环境及 ACP 配置中的供应商凭据。")
+    return catalog
