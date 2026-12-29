@@ -1,7 +1,7 @@
 {
   "name": "agent-baton-mcp",
   "private": true,
-  "version": "0.8.1",
+  "version": "0.9.0",
   "license": "MIT",
   "engines": { "node": ">=22.15" },
   "scripts": { "start": "node src/server.mjs" },
@@ -23,6 +23,14 @@
       "ambiguousModel": "ask"
     },
     "dsh": {
+      "backend": "desktop",
+      "desktop": {
+        "exe": "",
+        "autoLaunch": true,
+        "connectTimeoutMs": 60000,
+        "defaultModel": "",
+        "defaultEffort": "default"
+      },
       "nodePath": "",
       "enabled": false,
       "entry": "",

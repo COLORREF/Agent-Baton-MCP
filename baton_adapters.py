@@ -8,7 +8,7 @@ import tkinter as tk
 from baton_widgets import Hint
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from baton_cli import ROOT, resolve, node, query_models, account_request, query_dsh
+from baton_cli import ROOT, resolve, node, query_models, account_request, query_dsh, desktop_plugin
 from baton_storage import check_folder
 
 
@@ -310,6 +310,7 @@ class CodeBuddyPage(ttk.Frame):
 
 class DeepSeekPage(ttk.Frame):
     key, title = "dsh", "DeepSeek Harness"
+    DESKTOP, AUTO, CMD, CUSTOM = range(4)
 
     def __init__(self, app):
         super().__init__(app.tabs, padding=22)
@@ -321,14 +322,20 @@ class DeepSeekPage(ttk.Frame):
         self.effort = tk.StringVar(self)
         self.dialogs = tk.BooleanVar(self)
         self.mode = tk.StringVar(self)
+        self.auto_launch = tk.BooleanVar(self, True)
+        self.native = False
+        self.saved_acp = tk.Variable(self)
+        self.saved_desktop = tk.Variable(self)
         self.choices = {}
         ttk.Checkbutton(self, text="启用 DeepSeek Harness", variable=self.enabled).pack(anchor="w")
         row = ttk.Frame(self)
         row.pack(fill="x", pady=(14, 6))
         label(row, "启动方式  ").pack(side="left")
         self.modes = ttk.Combobox(row, state="readonly", textvariable=self.mode, width=32,
-            values=("自动检测桌面版（推荐）", "指定 dsh.cmd", "自定义 JS / EXE 入口"))
+            values=("桌面版 · 原生会话与审批（推荐）", "ACP · 自动检测 dsh.cmd", "ACP · 指定 dsh.cmd", "ACP · 自定义 JS / EXE"))
         self.modes.pack(side="left")
+        self.sync_warning = Hint(self, "ACP 无法将对话实时同步到桌面版，也不会按工作区自动分类。"
+                                 "重启桌面版后，历史对话可能出现在“未分组”中。", foreground="#995000")
         self.info = Hint(self)
         self.info.pack(fill="x")
         self.entry_row = ttk.Frame(self)
@@ -343,11 +350,13 @@ class DeepSeekPage(ttk.Frame):
         ttk.Button(self.runtime_row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
         self.model_row = ttk.Frame(self)
         self.model_row.pack(fill="x", pady=(12, 6))
-        label(self.model_row, "默认模型  ").pack(side="left")
+        self.model_label = label(self.model_row, "默认模型  ")
+        self.model_label.pack(side="left")
         self.models = ttk.Combobox(self.model_row, textvariable=self.model)
         self.models.pack(side="left", fill="x", expand=True)
         ttk.Button(self.model_row, text="获取模型", command=self.fetch).pack(side="left", padx=6)
-        Hint(self, "留空沿用原生模型。只查询 ACP 可用模型，可能创建空会话。缺少供应商时请检查 ACP 凭据。").pack(fill="x")
+        self.model_hint = Hint(self)
+        self.model_hint.pack(fill="x")
         self.modes.bind("<<ComboboxSelected>>", self.sync)
         for var in (self.entry, self.node_path):
             var.trace_add("write", self.invalidate)
@@ -355,9 +364,22 @@ class DeepSeekPage(ttk.Frame):
         ttk.Combobox(self, textvariable=self.effort, state="readonly",
                      values=("default", "off", "lowest", "highest", "minimal", "low", "medium", "high", "xhigh", "max")).pack(anchor="w")
         ttk.Separator(self).pack(fill="x", pady=18)
-        label(self, "会话权限 · 由 DSH 管理").pack(anchor="w")
-        Hint(self, "ACP 不提供权限模式切换。收到审批请求时由你逐项批准或拒绝。").pack(fill="x", pady=6)
-        ttk.Checkbutton(self, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").pack(anchor="w")
+        self.acp_row = ttk.Frame(self)
+        label(self.acp_row, "会话权限 · 由 DSH 管理").pack(anchor="w")
+        Hint(self.acp_row, "ACP 不提供权限模式切换。收到审批请求时由你逐项批准或拒绝。").pack(fill="x", pady=6)
+        ttk.Checkbutton(self.acp_row, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").pack(anchor="w")
+        self.bridge = ttk.Frame(self)
+        ttk.Checkbutton(self.bridge, variable=self.auto_launch, text="委派或获取模型时自动启动桌面版").pack(anchor="w")
+        Hint(self.bridge, "安装或卸载前请完全退出 Harness。插件链接到本项目，移动目录前请先卸载。").pack(fill="x", pady=6)
+        for action, title in (("status", "检查注册"), ("install", "安装桥接插件"), ("uninstall", "卸载桥接插件")):
+            ttk.Button(self.bridge, text=title, command=lambda a=action: self.manage(a)).pack(side="left", padx=3)
+
+    def manage(self, action):
+        if action != "status" and not messagebox.askokcancel("桌面桥接插件",
+                "请先完全退出 Harness。将备份并更新 Desktop 的插件清单及本项目链接。继续操作？", parent=self):
+            return
+        runtime = node(self.app.node_path.get().strip())
+        self.app.run("正在检查桌面插件…", lambda: desktop_plugin(runtime, action), self.app.status.set)
 
     def browse_node(self):
         path = filedialog.askopenfilename(parent=self, filetypes=[("Node.js", "node.exe")])
@@ -365,10 +387,11 @@ class DeepSeekPage(ttk.Frame):
             self.node_path.set(path)
 
     @staticmethod
-    def desktop():
+    def desktop(native=False):
         for key, sub in (("LOCALAPPDATA", "Programs"), ("ProgramFiles", "")):
             if os.getenv(key):
-                path = Path(os.environ[key]) / sub / "DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd"
+                path = Path(os.environ[key]) / sub / "DeepSeek Harness" / (
+                    "DeepSeek Harness.exe" if native else "resources/runtime/cli/bin/dsh.cmd")
                 if path.is_file():
                     return str(path)
         return ""
@@ -386,23 +409,41 @@ class DeepSeekPage(ttk.Frame):
     def sync(self, event=None):
         mode = self.modes.current()
         self.invalidate()
+        native = mode == self.DESKTOP
+        switched = native != self.native
+        if event and switched:
+            self.remember()
+            self.restore(native)
+        self.native = native
+        self.previous_mode = mode
+        self.bridge.pack_forget()
+        self.acp_row.pack_forget()
+        (self.bridge if native else self.acp_row).pack(fill="x")
+        self.model_label.configure(text="桌面版模型  " if native else "ACP 模型  ")
+        self.model_hint.set_text("使用桌面版的供应商与自定义名称。留空沿用桌面默认模型，审批和提问在 Harness 内处理。"
+                                 if native else "ACP 使用独立配置，可能额外列出当前模型。要使用桌面自定义名称，请切换到桌面版。")
+        if native:
+            self.sync_warning.pack_forget()
+        else:
+            self.sync_warning.pack(fill="x", before=self.info, pady=(0, 5))
         self.runtime_row.pack_forget()
-        if mode == 2:
+        if mode == self.CUSTOM:
             self.runtime_row.pack(fill="x", before=self.model_row, pady=4)
-        self.entry_box.configure(state="readonly" if mode == 0 else "normal")
-        self.pick.configure(state="disabled" if mode == 0 else "normal")
-        if mode == 0:
+        self.entry_box.configure(state="readonly" if mode == self.AUTO else "normal")
+        self.pick.configure(state="disabled" if mode == self.AUTO else "normal")
+        if mode == self.AUTO:
             self.entry.set(self.desktop())
-        elif event:
-            self.entry.set(self.desktop() if mode == 1 else "")
+        elif event and not native and (not switched or mode != self.acp_mode):
+            self.entry.set(self.desktop() if mode == self.CMD else "")
         self.info.set_text([
+            "在桌面版实时查看对话，按工作区归类。首次使用请安装桥接插件。可指定 DeepSeek Harness.exe 或留空自动检测。",
             "使用桌面版自带的 dsh.cmd，无需另选 Node.js。" if self.entry.get() else "未检测到桌面版，请手动指定入口。",
             "选择可信的桌面版 dsh.cmd，使用桌面运行环境。",
             "选择 lib/bin.js 或 dsh.exe。JS 未指定专用 Node.js 时沿用 MCP 的运行环境。"
         ][mode])
 
     def browse(self):
-        types = "*.cmd" if self.modes.current() == 1 else "*.exe *.js *.mjs *.cjs"
+        types = "*.exe" if self.native else "*.cmd" if self.modes.current() == self.CMD else "*.exe *.js *.mjs *.cjs"
         path = filedialog.askopenfilename(parent=self, filetypes=[("DSH", types)])
         if path:
             self.entry.set(path)
@@ -411,14 +452,19 @@ class DeepSeekPage(ttk.Frame):
         mode = self.modes.current()
         entry = self.entry.get().strip()
         path = resolve(entry)
-        runtime = self.node_path.get().strip() if mode == 2 and path.suffix.lower() != ".exe" else ""
+        if mode == self.DESKTOP:
+            if validate and entry and (not Path(entry).is_absolute() or not path.is_file()
+                                       or path.name.lower() != "deepseek harness.exe"):
+                raise ValueError("请指定 DeepSeek Harness.exe 的完整路径，或留空自动检测。")
+            return entry, "", "desktop", str(self.auto_launch.get()).lower()
+        runtime = self.node_path.get().strip() if mode == self.CUSTOM and path.suffix.lower() != ".exe" else ""
         if validate:
-            valid = path.name.lower() == "dsh.cmd" if mode != 2 else path.suffix.lower() in (".js", ".mjs", ".cjs", ".exe")
+            valid = path.name.lower() == "dsh.cmd" if mode != self.CUSTOM else path.suffix.lower() in (".js", ".mjs", ".cjs", ".exe")
             if not valid or not path.is_file():
                 raise ValueError("未找到有效的 DSH 入口，请检查启动方式和路径。")
             if runtime and (not Path(runtime).is_absolute() or not Path(runtime).is_file() or Path(runtime).name.lower() != "node.exe"):
                 raise ValueError("请选择有效的 DSH 专用 node.exe。")
-        return (entry if mode else "", runtime)
+        return ("" if mode == self.AUTO else entry, runtime, "acp", "false")
 
     def fetch(self):
         launch = self.launch(True)
@@ -430,15 +476,16 @@ class DeepSeekPage(ttk.Frame):
                 return
             self.populate(result)
 
-        self.app.run("正在查询 DSH 的供应商和模型…", lambda: query_dsh(runtime, *launch), done)
+        source = "桌面版" if self.native else "ACP"
+        self.app.run(f"正在查询 DSH {source} 的供应商和模型…", lambda: query_dsh(runtime, *launch), done)
 
     def populate(self, result):
         selected = self.model_id()
         self.choices = {}
         groups = set()
         for item in result["models"]:
-            provider = item.get("provider") or item.get("providerName") or "DSH"
-            groups.add(provider)
+            provider = item.get("providerName") or item.get("provider") or "DSH"
+            groups.add(item.get("provider") or provider)
             name = f"{provider}  /  {item['name']}"
             if name in self.choices:
                 name += f"  ·  {item['id']}"
@@ -446,32 +493,62 @@ class DeepSeekPage(ttk.Frame):
         self.models.configure(values=["", *self.choices])
         self.model.set(next((k for k, v in self.choices.items() if v == selected), selected))
         count = len(groups)
-        self.app.status.set(f"已获取 {count} 个供应商的 {len(self.choices)} 个模型。请选择后保存配置。")
+        source = "桌面版" if self.native else "ACP"
+        self.app.status.set(f"已从 DSH {source} 获取 {count} 个供应商的 {len(self.choices)} 个模型。请选择后保存配置。")
+
+    def remember(self):
+        if self.native:
+            self.saved_desktop.set((self.entry.get().strip(), self.model_id(), self.effort.get()))
+        else:
+            self.acp_mode = self.previous_mode
+            self.saved_acp.set(("" if self.acp_mode == self.AUTO else self.entry.get().strip(), self.model_id(), self.effort.get()))
+
+    def values_for(self, native):
+        return self.tk.splitlist((self.saved_desktop if native else self.saved_acp).get())
+
+    def restore(self, native):
+        entry, model, effort = self.values_for(native)
+        self.entry.set(entry)
+        self.model.set(model)
+        self.effort.set(effort)
 
     def load(self, data):
         cfg = data.get(self.key, {})
+        desktop = cfg.get("desktop", {})
         catalog = self.choices.copy()
-        entry = cfg.get("entry", "")
-        runtime = cfg.get("nodePath", "")
-        if self.modes.current() < 0 or (entry, runtime) != self.launch(False):
-            catalog.clear()
+        previous = self.launch(False) if self.modes.current() >= 0 else None
         self.invalidate()
         self.enabled.set(cfg.get("enabled", False))
-        self.modes.current(0 if not entry else 1 if entry.lower().endswith(".cmd") else 2)
+        entry = cfg.get("entry", "")
+        self.acp_mode = self.AUTO if not entry else self.CMD if entry.lower().endswith(".cmd") else self.CUSTOM
+        self.saved_acp.set((entry, cfg.get("defaultModel", ""), cfg.get("defaultEffort", "default")))
+        self.saved_desktop.set((desktop.get("exe", ""), desktop.get("defaultModel", ""), desktop.get("defaultEffort", "default")))
+        self.auto_launch.set(desktop.get("autoLaunch", True))
+        # Existing pre-0.9 DSH settings without a backend use ACP.
+        native = not cfg or cfg.get("backend") == "desktop"
+        self.modes.current(self.DESKTOP if native else self.acp_mode)
         self.node_path.set(cfg.get("nodePath", ""))
-        self.entry.set(entry)
+        self.restore(native)
         self.sync()
+        if previous != self.launch(False):
+            catalog.clear()
         self.choices = catalog
         self.models.configure(values=["", *catalog])
-        selected = cfg.get("defaultModel", "")
+        selected = self.model.get()
         self.model.set(next((k for k, v in catalog.items() if v == selected), selected))
-        self.effort.set(cfg.get("defaultEffort", "default"))
         self.dialogs.set(cfg.get("approvalDialog", True))
 
     def apply(self, data):
-        entry, runtime = self.launch(self.enabled.get())
-        data.setdefault(self.key, {}).update(enabled=self.enabled.get(), entry=entry, nodePath=runtime,
-            defaultModel=self.model_id(), defaultEffort=self.effort.get(), approvalDialog=self.dialogs.get())
+        _, runtime, backend, _ = self.launch(self.enabled.get())
+        self.remember()
+        entry, model, effort = self.values_for(False)
+        cfg = data.setdefault(self.key, {})
+        cfg.update(enabled=self.enabled.get(), backend=backend, entry=entry,
+                   nodePath=self.node_path.get().strip() if self.native else runtime,
+                   defaultModel=model, defaultEffort=effort, approvalDialog=self.dialogs.get())
+        exe, model, effort = self.values_for(True)
+        cfg.setdefault("desktop", {}).update(exe=exe, autoLaunch=self.auto_launch.get(),
+                                              defaultModel=model, defaultEffort=effort)
 
 
 ADAPTERS = (CodeBuddyPage, DeepSeekPage)

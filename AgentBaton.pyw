@@ -41,7 +41,8 @@ class Settings(tk.Tk):
     def __init__(self):
         super().__init__()
         self.withdraw()
-        self.title("Agent Baton MCP  ·  配置")
+        version = json.loads((ROOT / "package.example.json").read_text("utf-8-sig"))["version"]
+        self.title(f"Agent Baton MCP  v{version}  ·  配置")
         self.configure(bg=PAPER)
         self.option_add("*Font", (FONT, 12))
         s = ttk.Style(self)

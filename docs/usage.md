@@ -24,13 +24,17 @@
 
 ## DeepSeek Harness
 
-安装[官方 DSH](https://github.com/deepseek-ai/deepseek-harness)并在助手页启用。启动方式有三种。
+安装[官方 DSH](https://github.com/deepseek-ai/deepseek-harness)并在助手页启用。新配置默认选择桌面版，升级保留已保存的启动方式。两种后端各自保存默认模型和思考等级。
 
-- **自动检测桌面版**（默认，`entry` 留空）依次检查当前用户的 LocalAppData\\Programs 和系统 Program Files 下的 DeepSeek Harness 安装目录，使用 `resources/runtime/cli/bin/dsh.cmd`。
+**桌面版（推荐）** 在桌面版实时查看对话，按工作区归类。完全退出 Harness，点击“安装桥接插件”，再启动桌面版。点击“获取模型”核对连接和供应商。保存配置并重启 MCP。模型留空时沿用桌面选择，审批和提问请在 Harness 中处理。具体配置、测试和卸载见[桌面桥接指南](desktop.md)。
+
+**ACP** 提供三种入口。它们都可以指定执行目录，但无法将对话实时同步到桌面版，也不会按桌面工作区自动分类。重启桌面版后，历史对话可能出现在“未分组”中。
+
+- **自动检测 dsh.cmd**（`entry` 留空）依次检查当前用户的 LocalAppData\\Programs 和系统 Program Files 下的 DeepSeek Harness 安装目录，使用 `resources/runtime/cli/bin/dsh.cmd`。
 - **指定 dsh.cmd** 适合安装在其他位置的桌面版。启动器使用桌面版自带的 Electron 和运行环境，无需设置 DSH 专用 Node.js。
 - **自定义 JS / EXE** 选择 `node_modules/@deepseek-ai/dsh/lib/bin.js` 或原生 `dsh.exe`。JS 默认沿用 MCP 的 Node.js，亦可指定 `baton.dsh.nodePath`。旧版已保存的自定义路径继续有效。
 
-点击“获取模型”查询当前入口的实际 ACP 目录，按供应商与模型名称选择。保存的是 ACP 给出的完整模型值，留空沿用原生设置。查询可能创建空会话，不发送推理消息。桌面版和独立入口均使用 ACP 配置。若桌面可见的自定义供应商没有列出，请检查 DSH 的 ACP 配置、对应的凭据引用及启动 Codex 的环境。更新后重新查询，已运行的宿主请先停止并重启。
+点击“获取模型”查询当前入口的实际 ACP 目录，按供应商与模型名称选择。保存的是 ACP 给出的完整模型值，留空沿用原生设置。查询可能创建空会话，不发送推理消息。这三种入口均使用 ACP 配置。若桌面可见的自定义供应商没有列出，请检查 DSH 的 ACP 配置、对应的凭据引用及启动 Codex 的环境。更新后重新查询，已运行的宿主请先停止并重启。
 
 以 `--profile acp` 启动[官方 ACP 服务](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)。使用 `baton_models` 查询完整模型值，默认模型留空时沿用 DSH 设置。支持 `reasoning_effort`，按实际返回档位验证。ACP 不提供上下文大小和权限模式切换，审批由本机用户逐项处理。DSH 无 baton_open 和网页密码设置。
 
@@ -39,7 +43,7 @@
 '只读分析项目结构' | .\baton.cmd run --harness dsh --effort highest --stdin
 ```
 
-参考 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 的发送和等待设计。通过 `baton_send` 指定 `harness` 为 `dsh`，超时用原任务编号继续 `baton_wait`。续聊传回原目录和 session_id，宿主重启后通过 session/resume 恢复。取消使用 baton_cancel。当前仅对接 ACP，不接管 DSH Web 窗口或自动放行审批。
+参考 [dsh-baton](https://github.com/JialaoLiu/dsh-baton) 的发送和等待设计。通过 `baton_send` 指定 `harness` 为 `dsh`，超时用原任务编号继续 `baton_wait`。续聊传回原目录和 session_id，ACP 宿主重启后通过 session/resume 恢复。桌面模式下可用 `baton_history` 指定 `harness=dsh`、`cwd` 和 `native_sessions=true` 查询原生会话。取消使用 baton_cancel。
 
 ## 委派等待与 Codex 接入
 
@@ -73,7 +77,7 @@ Codex 选中技能后才读取正文。MCP 启动时通过 `initialize.instructi
 “委派路由”设置助手顺序。权限和弹窗在各助手页配置。命令行和 MCP 共用这些规则。
 
 - `baton.codebuddy.permissionMode` 控制 CodeBuddy 新会话。默认 `default` 使用常规权限，`acceptEdits` 自动允许编辑，`auto` 交给 CodeBuddy 自动审查。自动审查可能放行命令或写入文件，仅在可信项目启用。实际行为取决于版本、账号和原生策略，详见[权限模式](https://www.codebuddy.cn/docs/cli/permission-modes)。`plan` 用于只读规划，`dontAsk` 拒绝需要询问的操作，`bypassPermissions` 跳过常规审批，风险较高。MCP 调用方不能逐次更改权限模式。
-- `baton.codebuddy.approvalDialog` 和 `baton.dsh.approvalDialog` 分别生效。Windows 默认开启，宿主按顺序显示操作详情，每次选择只对当前请求生效。弹窗期间 MCP 继续等待。关闭弹窗、选择改用命令行、关闭该选项或弹窗不可用时，主助手会收到 `needs_input` 和备用命令。
+- `baton.codebuddy.approvalDialog` 和 `baton.dsh.approvalDialog` 分别控制 CodeBuddy 和 DSH ACP 的本地审批。Windows 默认开启，宿主按顺序显示操作详情，每次选择只对当前请求生效。弹窗期间 MCP 继续等待。关闭弹窗、选择改用命令行、关闭该选项或弹窗不可用时，主助手会收到 `needs_input` 和备用命令。
 - 以下路由选项位于 `baton.routing`。
 
 | 字段 | 取值和行为 |

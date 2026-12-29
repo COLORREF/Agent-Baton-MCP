@@ -1,8 +1,19 @@
+param([switch]$Versioned)
 $ErrorActionPreference = 'Stop'
 $helpers = 'baton_recycle.py','baton_widgets.py','baton_codex.py','baton_cli.py','baton_adapters.py','baton_storage.py','baton_data_ui.py'
 $files = 'src','src/node.cmd','baton.cmd','SKILL.md','AgentBaton.pyw','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
+$files += 'plugins/agent-baton-dsh/package.json','plugins/agent-baton-dsh/cordis.patch.yml',
+    'plugins/agent-baton-dsh/index.mjs','plugins/agent-baton-dsh/wire.mjs',
+    'plugins/agent-baton-dsh/icon.svg','plugins/agent-baton-dsh/locale/en.json',
+    'plugins/agent-baton-dsh/locale/zh.json','plugins/agent-baton-dsh/docs/DETAIL.md',
+    'plugins/agent-baton-dsh/docs/DETAIL.zh.md'
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist')
 $target = Join-Path $dist.FullName 'agent-baton-source.zip'
+if ($Versioned) {
+    $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'package.example.json') -Raw | ConvertFrom-Json).version
+    if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+    $target = Join-Path $dist.FullName "agent-baton-$version-source.zip"
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::Open($target + '.tmp','Create')
 try {

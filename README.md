@@ -1,17 +1,17 @@
 # Agent Baton MCP
 
-Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。Codex 负责拆解任务和验收结果，子 Agent 在完整项目目录中沿用原生账号、模型和权限。通过独立宿主和 HTTP 或标准输入输出 ACP，Codex 可在任务结束或需要人工审批时收到结果。
+Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。Codex 负责拆解任务和验收结果，子 Agent 在完整项目目录中沿用原生账号、模型和权限。Agent Baton 宿主通过 ACP 或桌面插件委派任务。默认静默等待本轮结束，再把结果交回 Codex。
 
 | 适配器 | 所需软件 | 查看结果 |
 | --- | --- | --- |
-| `dsh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 ACP 服务 | `baton_wait`，支持续聊与审批 |
+| `dsh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 桌面版或 ACP 服务 | 桌面原生会话与审批，或 ACP 本机审批，均支持续聊 |
 | `codebuddy` | [CodeBuddy Code 完整版](https://www.codebuddy.cn/docs/cli/quickstart) | `baton_wait` 或官方 Web UI，可在网页续聊 |
 
 ## 快速开始
 
 1. 准备 Windows、可执行终端命令的 Codex、Node.js 22.15+ 和带 Tkinter 的 Python 3.10+。另行安装所选助手，DSH 的 Node.js 要求取决于版本。
 2. 打开 `AgentBaton.pyw`，在“常规与接入”选择 `node.exe`（PATH 中已有可留空），按需启用适配器并保存。
-   - **DeepSeek Harness** 默认自动检测桌面版，也可指定 `dsh.cmd` 或 JS / EXE。点击“获取模型”后按供应商和模型名称选择。[配置步骤](docs/usage.md#deepseek-harness)
+   - **DeepSeek Harness** 新配置默认选择桌面版（推荐）。完全退出 Harness 后安装桥接插件，再启动桌面版。点击“获取模型”后按供应商和模型名称选择。也可通过 `dsh.cmd` 或 JS / EXE 使用 ACP，但对话无法实时同步到桌面版，也不会按工作区自动分类。[配置步骤](docs/usage.md#deepseek-harness)
    - **CodeBuddy** 选择完整版 `bin/codebuddy` 并检查账号。路径保存在本机 `package.json`。
 
 ## 等待、审批和网页登录
@@ -20,7 +20,7 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 - **数据与清理** 默认使用安装目录下的 `.agent-baton`。运行记录、密码、备份等可多选并移到 Windows 系统回收站。[详见说明](docs/usage.md#数据目录与清理)。
 - **在“等待与汇报”选择模式。** 默认静默等待，建议 Codex 外层也一次等 59 分钟。定期汇报只使用 MCP 进度，自主监督允许主助手在指定间隔后按需只读检查，后台委派立即返回回执。客户端仍可能提前唤醒主助手。
 - **默认等到本轮结束。** 在 Codex 中调用 `baton_send` 后，MCP 保持等待，收到结果后由主助手验收。超过单次等待时限时，主助手应立即用原 ID 调用 `baton_wait`，无需重发任务。显式传 `background: true` 可只拿回执，适合并行委派。
-- **在各助手页设置权限。** CodeBuddy 支持六种权限模式，默认按规则请求批准。DSH 沿用原生策略。两者均可单独设置收到审批请求时是否弹窗。
+- **在各助手页设置权限。** CodeBuddy 支持六种权限模式，默认按规则请求批准。DSH 桌面模式的审批与提问在 Harness 内处理，MCP 继续等待。ACP 模式可设置本机审批弹窗。
 - **状态窗口里的 run_id 是任务编号。** 临时密码模式请用自动打开的页面或 `baton_open` 登录。聊天中的普通链接不含密码。改固定密码前先结束任务并停止空闲服务，保存后重启 MCP，访问新服务的地址。取消任务不会重启服务。
 
 ## 可选的 Codex 技能
@@ -79,7 +79,8 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 | `send` | 同 run 的发送参数，仅返回回执。用 `--session-id` 续聊 |
 | `wait --run-id ID` | 可重复传入多个 ID，任一任务结束或需要审批时返回。默认 240 秒，可用 `--timeout-ms` 调整 |
 | `history --cwd .` | 检查当前项目最近委派，适合找回丢失的回执 |
-| `models --harness dsh` | 查询模型。省略会话 ID 时会创建空会话 |
+| `models --harness dsh` | 查询模型。ACP 可能创建空会话 |
+| `history --harness dsh --native-sessions` | 查询当前项目的桌面会话 ID，供 `--session-id` 续聊 |
 | `open --run-id ID` | 仅 CodeBuddy 支持打开官方网页 |
 | `cancel --run-id ID` | 请求取消，随后用 wait 核对终态 |
 
@@ -104,7 +105,8 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 | 路径 | 用途 |
 | --- | --- |
 | `baton.cmd`、`SKILL.md` | 命令行入口和按路径委派说明 |
-| `src/` | MCP 服务、命名管道、后台宿主与两个 CLI 适配器 |
+| `src/` | MCP 服务、命名管道、后台宿主与执行后端 |
+| `plugins/agent-baton-dsh/` | DeepSeek Harness 桌面 Host 插件及本地通信协议 |
 | `test/` | 离线测试与真实委派测试 |
 | `docs/` | 使用指南、提交规范、阶段性调研和实测记录 |
 | `AgentBaton.pyw` | 配置窗口、导航、委派与等待设置 |
@@ -116,6 +118,8 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs` 和 `test/dsh.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs`、`test/dsh.mjs` 和 `test/desktop.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+
+[桌面集成测试](docs/desktop.md)使用本机 Harness Host、临时 Profile 和本地模拟供应商，涵盖原生审批、用户提问、重连、取消和 MCP 静默等待。
 
 本项目采用 [MIT 许可证](LICENSE)。

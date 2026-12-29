@@ -7,7 +7,7 @@ const usage=`Agent Baton | run from the target project, no Codex registration re
   baton.cmd send --message "task" [--harness NAME] [--model ID] [--cwd DIR]
   baton.cmd wait --run-id ID [--run-id ID ...] [--timeout-ms 240000]
   baton.cmd models [--details] [--harness NAME] [--cwd DIR] [--session-id ID]
-  baton.cmd history [--harness NAME] [--cwd DIR]
+  baton.cmd history [--harness NAME] [--cwd DIR] [--native-sessions]
   baton.cmd open --run-id ID    (CodeBuddy only)
   baton.cmd cancel --run-id ID  (explicit cancellation only)
 run/send accept --effort highest|high|max|... and --context-window highest|1M|200K|...
@@ -20,7 +20,7 @@ const common=['harness','cwd']
 const session=[...common,'session-id']
 const send=[...session,'model','message','stdin','effort','context-window']
 const commands={
-  run:[...send,'timeout-ms'],send,models:[...session,'details'],history:common,
+  run:[...send,'timeout-ms'],send,models:[...session,'details'],history:[...common,'native-sessions'],
   wait:['run-id','timeout-ms'],open:['run-id'],cancel:['run-id']
 }
 const print=value=>console.log(JSON.stringify(value))
@@ -28,7 +28,7 @@ async function main([cmd,...args]){
   if(!cmd||['help','--help','-h'].includes(cmd))return console.log(usage)
   if(!Object.hasOwn(commands,cmd))throw Error('Unknown command. See baton.cmd --help')
   const options=Object.fromEntries(commands[cmd].map(k=>[k,{
-    type:['stdin','details'].includes(k)?'boolean':'string',multiple:k==='run-id'
+    type:['stdin','details','native-sessions'].includes(k)?'boolean':'string',multiple:k==='run-id'
   }]))
   const {values:v,tokens}=parseArgs({args,options,tokens:true})
   const seen=new Set()
@@ -45,6 +45,7 @@ async function main([cmd,...args]){
   if(v.cwd||['send','run','models'].includes(cmd))input.cwd=resolve(v.cwd||'.')
   if(v.model)input.model=v.model
   if(v.details)input.details=true
+  if(v['native-sessions'])Object.assign(input,{native_sessions:true,cwd:resolve(v.cwd||'.')})
   if(v.effort)input.effort=v.effort
   if(v['context-window'])input.context_window=v['context-window']
   if(v['session-id'])input.session_id=v['session-id']

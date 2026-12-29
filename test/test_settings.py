@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 
+from baton_cli import query_dsh
 from baton_widgets import wrap_text
 
 
@@ -14,6 +15,14 @@ class Wrapping(unittest.TestCase):
         self.assertEqual(wrap_text("请选择目录。", 5, len), "请选择目\n录。")
         self.assertEqual(wrap_text("更新后重启 Codex。", 9, len), "更新后重启\nCodex。")
         self.assertEqual(wrap_text("第一行\n第二行", 10, len), "第一行\n第二行")
+
+
+class ModelSource(unittest.TestCase):
+    def test_desktop_rejects_acp_catalog(self):
+        with patch("baton_cli.workspace", return_value=Path.cwd()), patch("baton_cli.sp.run") as run:
+            run.return_value.stdout = b'{"backend":"acp","models":[{"id":"other"}]}'
+            with self.assertRaisesRegex(ValueError, "模型来源"):
+                query_dsh("node", "", "", "desktop", "false")
 
 
 @unittest.skipUnless(os.name == "nt", "Windows Tk layout")
@@ -47,9 +56,26 @@ class SettingsLayout(unittest.TestCase):
                 code, dsh = app.pages
                 self.assertEqual(set(code.permissions), {"default", "plan", "auto", "dontAsk", "acceptEdits", "bypassPermissions"})
                 app.show(dsh)
+                app.update()
+                self.assertEqual(app.doc["baton"]["dsh"]["backend"], "desktop")
+                self.assertEqual(dsh.modes.current(), 0)
+                self.assertIn("推荐", dsh.mode.get())
+                self.assertEqual(dsh.launch(True), ("", "", "desktop", "true"))
+                self.assertFalse(dsh.sync_warning.winfo_ismapped())
+                for mode in (dsh.CMD, dsh.CUSTOM, dsh.AUTO):
+                    dsh.modes.current(mode)
+                    dsh.modes.event_generate("<<ComboboxSelected>>")
+                    app.update()
+                    self.assertEqual(dsh.launch(False)[2], "acp")
+                    self.assertTrue(dsh.sync_warning.winfo_ismapped())
+                    warning = dsh.sync_warning.cget("text").replace("\n", "")
+                    self.assertIn("无法将对话实时同步", warning)
+                    self.assertIn("不会按工作区自动分类", warning)
+                    self.assertEqual(bool(dsh.runtime_row.winfo_ismapped()), mode == dsh.CUSTOM)
                 dsh.populate({"models": [{"id": "a1", "provider": "A", "name": "Pro"},
                                          {"id": "b1", "provider": "B", "name": "Pro"}]})
-                self.assertEqual(dsh.modes.current(), 0)
+                self.assertIn("DSH ACP", app.status.get())
+                self.assertEqual(dsh.modes.current(), dsh.AUTO)
                 dsh.models.current(2)
                 self.assertEqual(dsh.model_id(), "b1")
                 code.dialogs.set(False)
@@ -59,12 +85,54 @@ class SettingsLayout(unittest.TestCase):
                 self.assertEqual(app.doc["baton"]["codebuddy"]["permissionMode"], "plan")
                 self.assertFalse(app.doc["baton"]["codebuddy"]["approvalDialog"])
                 self.assertTrue(app.doc["baton"]["dsh"]["approvalDialog"])
+                self.assertEqual(app.doc["baton"]["dsh"]["backend"], "acp")
+                self.assertEqual(app.doc["baton"]["dsh"]["entry"], "")
                 self.assertEqual(app.doc["baton"]["dsh"]["defaultModel"], "b1")
                 self.assertEqual(dsh.model.get(), "B  /  Pro")
-                dsh.modes.current(1)
+                dsh.modes.current(dsh.CMD)
                 dsh.sync(True)
                 self.assertFalse(dsh.choices)
                 self.assertEqual(dsh.model_id(), "b1")
+                dsh.modes.current(dsh.DESKTOP)
+                dsh.sync(True)
+                app.update()
+                self.assertFalse(dsh.sync_warning.winfo_ismapped())
+                self.assertEqual(dsh.model_id(), "")
+                self.assertFalse(dsh.choices)
+                self.assertIn("桌面版", dsh.model_label.cget("text"))
+                dsh.populate({"models": [
+                    {"id": "p/flash", "provider": "p", "providerName": "DeepSeek API", "name": "Demo-Flash"},
+                    {"id": "p/pro", "provider": "p", "providerName": "DeepSeek API", "name": "Demo-Pro"}
+                ]})
+                self.assertIn("桌面版", app.status.get())
+                self.assertEqual(list(dsh.choices), ["DeepSeek API  /  Demo-Flash", "DeepSeek API  /  Demo-Pro"])
+                dsh.models.current(1)
+                self.assertEqual(dsh.model_id(), "p/flash")
+                dsh.model.set("custom/model with space")
+                dsh.auto_launch.set(False)
+                app.save()
+                saved = app.doc["baton"]["dsh"]
+                self.assertEqual(saved["backend"], "desktop")
+                self.assertEqual(saved["defaultModel"], "b1")
+                self.assertFalse(saved["desktop"]["autoLaunch"])
+                self.assertEqual(saved["desktop"]["defaultModel"], "custom/model with space")
+                dsh.modes.current(dsh.AUTO)
+                dsh.sync(True)
+                self.assertEqual(dsh.model_id(), "b1")
+                dsh.modes.current(dsh.DESKTOP)
+                dsh.sync(True)
+                self.assertEqual(dsh.model_id(), "custom/model with space")
+                for mode, entry in ((dsh.AUTO, ""), (dsh.CMD, "tools/dsh.cmd"), (dsh.CUSTOM, "tools/bin.js")):
+                    with self.subTest(legacy=entry):
+                        original = {"dsh": {"entry": entry, "defaultModel": "legacy/model"}}
+                        dsh.load(original)
+                        self.assertEqual(dsh.modes.current(), mode)
+                        dsh.apply(original)
+                        self.assertEqual(original["dsh"]["backend"], "acp")
+                        self.assertEqual(original["dsh"]["entry"], entry)
+                        self.assertEqual(original["dsh"]["defaultModel"], "legacy/model")
+                dsh.load({})
+                self.assertEqual(dsh.modes.current(), dsh.DESKTOP)
                 app.show(app.data)
                 app.update()
                 self.assertEqual(app.data.hint.cget("text"), app.data.hint.source)

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent Baton · Codex 任务委派",
+    "description": "在 DeepSeek Harness 桌面版中接收 Codex 委派的任务，查看执行过程、处理审批和提问。任务结束后，Agent Baton MCP 将结果交回 Codex。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

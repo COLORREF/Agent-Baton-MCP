@@ -19,7 +19,7 @@ description: 用户明确要求通过 Agent Baton MCP、baton.cmd 或安装路�
 
 用户指定命令行时，在 Agent Baton 安装目录定位 `baton.cmd`。单独安装的技能目录只含说明，不含程序。未提供安装路径且无法定位时询问用户。保持终端位于目标项目，或用 `--cwd` 指定目标绝对路径。
 
-DeepSeek Harness 使用 `--harness dsh`，CodeBuddy 内的 DeepSeek 模型仍使用 `--harness codebuddy`。DSH 不支持 baton_open 或指定上下文长度，使用 models 查询原生选项。
+DeepSeek Harness 使用 `--harness dsh`，CodeBuddy 内的 DeepSeek 模型仍使用 `--harness codebuddy`。DSH 不支持 baton_open 或指定上下文长度，使用 models 查询原生选项。桌面后端的审批和提问由用户在 Harness 中处理，保持等待，不运行 approve.cmd。仅在用户需要查找已有桌面会话时使用 `history --harness dsh --native-sessions --cwd .`，MCP 对应 `baton_history` 的 `native_sessions=true`、`harness=dsh` 和绝对目录。
 
 在 PowerShell 中将示例路径、助手、模型和正文换成用户指定的值。用户指定助手时必须传入对应的 `--harness`，不支持的助手请说明原因，不自行替换。用户只说模型系列时按原词传入，例如 `--model deepseek`，不要猜具体版本。未指定助手或模型时分别省略对应参数，交给本机委派设置选择。正文用 UTF-8 标准输入，避免批处理解释特殊字符。按用户授权描述任务范围、约束和验收要求。
 
@@ -47,7 +47,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 - `model_not_found` 尚未发送。说明请求的模型、检查过的助手及可用数量，询问是否查看模型列表或更换模型。不要擅自省略模型或改用另一助手。
 
 - 命令行返回 `wait_timeout` 时用同一 ID 执行 `& $baton wait --run-id $id`，不要轮询 history。遇到审批时遵循上面的人工处理规则。
-- `turn_ended` 时检查 summary、failed_tools、reported_diffs，并按任务独立核对文件、差异和测试结果。摘要可能截断。
+- `turn_ended` 时检查 summary、failed_tools、reported_diffs，并按任务独立核对文件、差异和测试结果。摘要可能截断。桌面结果中 `user_intervened` 表示有额外用户输入，`reported_diffs` 可能为空，仍需核对工作区。
 - `interrupted`、`incomplete`、`cancelled` 或命令报错时说明原因。认证问题交由用户在 AgentBaton.pyw 处理，不自动换助手或重发。
 - 命令行发送回执丢失时先用 `& $baton history --cwd .` 核对，避免重复派发。不要输出本机配置、凭据或私密对话。
 

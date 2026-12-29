@@ -6,6 +6,7 @@ import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {DeepSeek} from './dsh.mjs'
+import {Desktop,followDesktop,cancelDesktop} from './dsh-desktop.mjs'
 import {CodeBuddy} from './codebuddy.mjs'
 import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
@@ -71,7 +72,10 @@ async function project(cwd,harness){
   const job=projects.get(id)
   if(job && (await job).dead && projects.get(id)===job)projects.delete(id)
   if(!projects.has(id)){
-    const app=harness==='dsh'?new DeepSeek(cwd):new CodeBuddy(cwd)
+    const dsh=settings.dsh
+    if(harness==='dsh'&&!['acp','desktop'].includes(dsh?.backend??'acp'))throw Error('无效的 DSH 后端')
+    const app=harness==='codebuddy'?new CodeBuddy(cwd):dsh?.backend==='desktop'
+      ?new Desktop(cwd,{...dsh.desktop,enabled:dsh.enabled}):new DeepSeek(cwd)
     projects.set(id,app.start().catch(e=>{app.stop();projects.delete(id);throw e}))
   }
   return projects.get(id)
@@ -97,13 +101,33 @@ function wait(ids,ms,signal,progress){
       if(run)finish(run)
     }
     const timer=setTimeout(()=>finish({state:'wait_timeout',run_ids:ids,
-      progress:progress?list.map(r=>({run_id:r.run_id,phase:r.approval_ui==='dialog'?'awaiting_dialog':'running',
-        tools_started:active.get(r.run_id)?.tools||0,pending_count:r.pending_count||0})):undefined
+      progress:progress?list.map(r=>({run_id:r.run_id,phase:r.approval_ui==='dialog'?'awaiting_dialog':r.phase||'running',
+        tools_started:active.get(r.run_id)?.tools||r.tools_started||0,
+        pending_count:r.pending_count||(['awaiting_approval','awaiting_user'].includes(r.phase)?1:0)})):undefined
     }),Math.min(3600000,Math.max(1,Number(ms)||240000)))
     signal.addEventListener('abort',abort,{once:true})
     events.on('change',inspect)
     signal.aborted?abort():inspect()
   })
+}
+async function executeDesktop(run,message){
+  const lock=key(run.harness,run.session_id)
+  busy.add(lock)
+  const admitted=Promise.withResolvers()
+  active.set(run.run_id,{pending:[],admitted:admitted.promise})
+  if(message===undefined)admitted.resolve()
+  try{
+    const result=await followDesktop(run,message,fields=>{
+      update(run,'running',fields)
+      admitted.resolve()
+    })
+    update(run,result.state,{...result,phase:undefined})
+  }catch(e){update(run,'interrupted',{phase:undefined,error:e.message})}
+  finally{
+    admitted.resolve()
+    active.delete(run.run_id)
+    busy.delete(lock)
+  }
 }
 async function execute(run,conn,message,app,shouldOpen){
   let text=''
@@ -161,6 +185,8 @@ async function dispatch(name,a,signal){
       if(a.context_window!==undefined&&!['default','highest','lowest'].includes(a.context_window)&&
         (!['string','number'].includes(typeof a.context_window)||!tokens(a.context_window)))throw Error('Invalid context_window')
       const order=routes(a,settings,previous?.harness)
+      if(previous?.harness==='dsh'&&(previous.backend??'acp')!==(settings.dsh?.backend??'acp'))
+        throw Error('请使用原 DeepSeek 后端续聊')
       const lock=key(order[0],a.session_id)
       if(a.session_id && busy.has(lock))throw Error('Session busy')
       if(a.session_id)busy.add(lock)
@@ -172,9 +198,11 @@ async function dispatch(name,a,signal){
         if(selected.issue){busy.delete(lock);return selected.issue}
         const {harness,app,conn,skipped}=selected
         const cfg=app.options
+        const backend=harness==='dsh'?(app.desktop?'desktop':'acp'):undefined
         if(name==='models'){
           busy.delete(lock)
-          return {harness,skipped,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,
+          return {harness,backend,skipped,session_id:conn.sessionId,current:conn.current,default_model:cfg.defaultModel||null,
+            unavailable_providers:conn.unavailable,
             capabilities:a.details?capabilities(conn):undefined,
             models:a.details?conn.models:conn.models.map(({id,name,provider,providerName})=>({id,name,provider,providerName}))}
         }
@@ -188,18 +216,32 @@ async function dispatch(name,a,signal){
         if(issue){busy.delete(lock);return {...issue,harness,skipped}}
         const {effort,context_window}=capabilities(conn)
         checkSettings()
-        const run={harness,skipped,effort,context_window,preferences,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,
+        if(app.desktop){
+          await conn.open()
+          signal.throwIfAborted()
+          checkSettings()
+        }
+        const run={harness,backend,skipped,effort,context_window,preferences,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,
           ...(harness==='codebuddy'?app.webInfo():{})}
         runs.set(run.run_id,run)
         update(run,'running')
-        busy.add(key(harness,conn.sessionId))
-        void execute(run,conn,a.message,app,cfg.openWeb!==false&&!a.session_id)
+        if(app.desktop)void executeDesktop(run,a.message)
+        else{
+          busy.add(key(harness,conn.sessionId))
+          void execute(run,conn,a.message,app,cfg.openWeb!==false&&!a.session_id)
+        }
         return {...run,next:'仅确认已受理。立即调用 baton_wait 等待此 run_id，超时继续等待。遇到 needs_input 立即告知用户。'}
       }catch(e){busy.delete(lock);throw e}
     }
     case 'wait':return wait(a.run_ids,a.timeout_ms,signal,a.progress)
     case 'history':{
       const cwd=a.cwd&&fs.existsSync(a.cwd)?fs.realpathSync.native(a.cwd):a.cwd
+      if(a.native_sessions){
+        checkSettings()
+        if(a.harness!=='dsh'||settings.dsh?.backend!=='desktop'||!path.isAbsolute(a.cwd??''))
+          throw Error('原生会话查询需要 DSH 桌面模式、harness=dsh 和绝对项目目录。')
+        return (await project(cwd,'dsh')).sessions()
+      }
       return [...runs.values()].filter(x=>(!cwd||x.cwd===cwd)&&(!a.harness||x.harness===a.harness))
         .slice(-20).reverse().map(({summary,...x})=>waitingForDialog(x)
           ?{...x,state:'awaiting_dialog',action:'本机弹窗由用户处理。保持 baton_wait，勿结束对话。'}:x)
@@ -215,6 +257,12 @@ async function dispatch(name,a,signal){
     case 'cancel':{
       const r=get(a.run_id),task=active.get(r.run_id)
       if(!task)return r
+      if(r.backend==='desktop'){
+        await task.admitted
+        if(!active.has(r.run_id))return r
+        const result=await cancelDesktop(r)
+        return {...result,run_id:r.run_id}
+      }
       await task.conn.control({method:'session/cancel',params:{sessionId:r.session_id}})
       return {state:'cancel_requested',run_id:r.run_id}
     }
@@ -287,6 +335,11 @@ server.listen(pipe,()=>{
   if(process.platform==='win32')sign=initHost()
   if(fs.existsSync(journal)){
     for(const r of JSON.parse(fs.readFileSync(journal,'utf8'))){
+      if(r.backend==='desktop'&&r.state==='running'){
+        runs.set(r.run_id,r)
+        void executeDesktop(r)
+        continue
+      }
       if(r.state==='needs_input')markPending(r.run_id,false)
       if(['running','needs_input'].includes(r.state))Object.assign(r,{state:'interrupted',action:undefined,pending_count:undefined,approval_ui:undefined})
       r.harness??='codebuddy'

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Agent Baton for Codex",
+    "description": "Follow tasks delegated by Codex in DeepSeek Harness Desktop, review approvals and answer questions. Agent Baton MCP returns the result to Codex when the turn ends.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -30,6 +30,10 @@ export function capabilities(conn){
 }
 
 async function setOption(conn,configId,value){
+  if(conn.choose){
+    option(conn,configId).currentValue=value
+    return
+  }
   const result=await conn.rpc('session/set_config_option',{sessionId:conn.sessionId,configId,value},m=>observe(conn,m))
   if(result?.configOptions)conn.options=result.configOptions
   if(String(option(conn,configId)?.currentValue)!==String(value))
@@ -37,6 +41,7 @@ async function setOption(conn,configId,value){
 }
 
 export async function switchModel(conn,id){
+  if(conn.choose)return conn.choose(id)
   conn.size=null
   if(option(conn,'model')){
     await setOption(conn,'model',id)

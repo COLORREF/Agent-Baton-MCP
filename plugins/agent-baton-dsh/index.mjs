@@ -1,0 +1,193 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import {randomUUID} from 'node:crypto'
+import {serve,protocol} from './wire.mjs'
+
+export const name='agent-baton-dsh'
+export const inject=['workspaceRegistry','sessionController','agents','modelController','llm']
+const modelId=({provider,model})=>encodeURIComponent(provider)+'/'+model
+function fail(publicMessage){throw Object.assign(Error(publicMessage),{publicMessage})}
+const directory=cwd=>{
+  if(typeof cwd!=='string'||!path.isAbsolute(cwd)||!fs.statSync(cwd).isDirectory())fail('需要绝对项目目录')
+  return fs.realpathSync.native(cwd)
+}
+function pending(agent){
+  return agent.status!=='idle'||agent.inbox?.hasPending
+}
+function messageSource(message){
+  const source=message.source
+  return ['user','retry'].includes(source?.kind)?source:null
+}
+
+// Rebuild a receipt from committed events. A new user turn must never become
+// the answer to an earlier delegation, even across a bridge reload.
+export function inspect(agent,{run_id,offset}){
+  let seen=false,started=false,other=false,turn,ownedTurn,end,text='',failed=0,tools=0
+  const approvals=new Set(),questions=new Set()
+  for(const {type,data} of agent.session.snapshotEvents(offset)){
+    if(type==='turn/start')turn=data.turn
+    if(type==='approval/asked')approvals.add(data.id)
+    if(type==='approval/decided')approvals.delete(data.id)
+    if(type==='agent/inbox/spliced'){
+      for(const item of data.inserted){
+        const source=messageSource(item)
+        if(!source)continue
+        if(source.rpcId===run_id)seen=true
+        else if(seen)other=true
+      }
+    }
+    if(type==='user/message'&&messageSource(data)){
+      if(data.source.rpcId===run_id){
+        seen=started=true
+        ownedTurn=turn
+      }else if(seen)other=true
+    }
+    if(started&&data.turn===ownedTurn){
+      if(type==='assistant/message'){
+        const parts=data.message.content
+        text=parts.filter(p=>p.type==='text').map(p=>p.text).join('').slice(-4000)
+        for(const block of parts)if(block.type==='tool-call'){
+          tools++
+          if(block.name==='ask_user_question')questions.add(block.id)
+        }
+      }
+      if(type==='tool/result'){
+        questions.delete(data.message?.source?.callId)
+        if(data.message?.isError)failed++
+      }
+    }
+    if(seen&&type==='turn/end'&&(!started||data.turn===ownedTurn)){
+      end=data.reason?.kind
+      break
+    }
+  }
+  const fields={summary:text,failed_tools:failed,tools_started:tools,reported_diffs:[],
+    ...(other?{user_intervened:true}:{})}
+  if(!seen)return {state:'interrupted',reason:'request_not_found'}
+  if(end==='aborted')return {...fields,state:'cancelled',reason:'cancelled'}
+  if(end==='completed'&&started)return {...fields,state:'turn_ended',reason:'end_turn'}
+  if(end)return {...fields,state:'incomplete',reason:end}
+  if(agent.status==='idle')return {...fields,state:'interrupted',reason:'missing_turn_end'}
+  const phase=approvals.size?'awaiting_approval':questions.size?'awaiting_user':'running'
+  return {state:'running',phase,user_intervened:other,tools_started:tools}
+}
+
+export function bridge(ctx){
+  const registry=ctx.workspaceRegistry,controller=ctx.sessionController
+  const instance=randomUUID(),claims=new Set(),waiters=new Map()
+  const notify=id=>{for(const done of [...(waiters.get(id)||[])])done()}
+  ctx.on('agent/status',({agent,status})=>{if(status==='idle')notify(agent.id)})
+  ctx.on('session/event',(session,event)=>{
+    if(['turn/end','approval/asked','approval/decided','assistant/message','tool/result'].includes(event.type))
+      notify(session.header.id)
+  })
+  function sleep(id,signal){
+    return new Promise(resolve=>{
+      const set=waiters.get(id)??new Set()
+      waiters.set(id,set)
+      function done(){
+        clearTimeout(timer)
+        signal.removeEventListener('abort',done)
+        set.delete(done)
+        if(!set.size)waiters.delete(id)
+        resolve()
+      }
+      const timer=setTimeout(done,45000)
+      set.add(done)
+      signal.addEventListener('abort',done,{once:true})
+      if(signal.aborted)done()
+    })
+  }
+  async function resolve(cwd,id,liveOnly=false){
+    if(typeof id!=='string'||!id)fail('缺少桌面会话 ID')
+    const ws=await registry.resolveByPath(cwd)
+    if(!ws?.sessionIds.includes(id)||registry.archivedSessionIds.includes(id))fail('会话不属于该工作区或已归档')
+    // Observing a run must never restart a cold Agent.
+    if(!liveOnly){
+      const result=await controller.resolveAgent(id)
+      if(result?.error)fail('无法恢复此桌面会话')
+    }
+    const agent=ctx.agents.get(id)
+    if(!agent)fail('桌面会话已停止，无法确认执行结果。请检查桌面历史，勿自动重发。')
+    const header=agent.session.header
+    if(header.origin==='subagent'||directory(header.cwd)!==cwd)fail('会话目录不匹配或属于子 Agent')
+    return agent
+  }
+  async function catalog(agent){
+    const result=await ctx.modelController.catalog()
+    const models=result.groups.flatMap(group=>group.models.map(m=>({
+      id:modelId({provider:group.id,model:m.id}),provider:group.id,providerName:group.name,
+      model:m.id,name:m.name||m.id,efforts:m.reasoning?.efforts.map(e=>e.id)??[],
+      defaultEffort:m.reasoning?.defaultEffort
+    })))
+    const current=agent?.model.current()??result.default
+    return {models,current:current&&modelId(current),effort:current?.reasoningEffort,busy:!!agent&&pending(agent),
+      unavailable:(result.failures||[]).map(x=>x.id)}
+  }
+  return async(method,a,signal)=>{
+    if(method==='ping')return {protocol,instance}
+    const cwd=directory(a.cwd),id=a.session_id
+    if(method==='models')return catalog(id?await resolve(cwd,id):null)
+    if(method==='sessions'){
+      const ws=await registry.resolveByPath(cwd)
+      if(!ws)return []
+      const allowed=new Set(ws.sessionIds)
+      for(const archived of registry.archivedSessionIds)allowed.delete(archived)
+      const {items}=await controller.list({},signal)
+      return items.filter(item=>allowed.has(item.sessionId)&&item.origin!=='subagent')
+        .slice(0,100).map(item=>({session_id:item.sessionId,updated:item.updatedAt,
+          title:item.title??item.projections?.values?.sessionListMetadata?.title,running:item.running}))
+    }
+    if(method==='create'){
+      const ws=await registry.resolveByPath(cwd)??await registry.create(cwd,path.basename(cwd))
+      const {sessionId}=await controller.create({workspaceId:ws.id})
+      return {session_id:sessionId}
+    }
+    if(!['send','wait','cancel'].includes(method)||!/^[-a-f0-9]{36}$/.test(a.run_id))fail('无效的桌面任务')
+    const agent=await resolve(cwd,id,true)
+    if(method==='send'){
+      if(claims.has(id)||pending(agent))fail('Session busy')
+      claims.add(id)
+      try{
+        if(typeof a.message!=='string'||!a.message.trim())fail('消息不能为空')
+        const activity=await ctx.waterfall('workspace/session-activity',{sessionId:id},()=>Promise.resolve([]))
+        if(activity.length)fail('Session busy')
+        const {models}=await catalog(agent)
+        const model=models.find(x=>x.id===a.model)
+        if(!model)fail('桌面模型已不可用，未发送任务')
+        if(a.effort&&!model.efforts.includes(a.effort))fail('不支持该思考等级')
+        const selection={provider:model.provider,model:model.model,...a.effort?{reasoningEffort:a.effort}:{}}
+        await ctx.llm.resolveCallConfig(selection)
+        signal.throwIfAborted()
+        if(pending(agent)||ctx.agents.get(id)!==agent)fail('Session busy')
+        if(agent.session.snapshotEvents(0).some(e=>e.type==='user/message'&&e.data.source?.rpcId===a.run_id))
+          fail('请求已存在，请恢复原任务')
+        // Only touch this session. controller.selectModel also writes the global default.
+        const current=agent.model.current()
+        if(!current||modelId(current)!==a.model||a.effort&&a.effort!==current.reasoningEffort)
+          agent.model.select(selection)
+        const offset=agent.session.seq
+        const admitted=await controller.prompt({sessionId:id,requestId:a.run_id,mode:'queue',
+          content:[{type:'text',text:a.message}]},signal)
+        if(!admitted?.accepted)fail('桌面未确认消息，请核对原会话')
+        return {offset}
+      }finally{claims.delete(id)}
+    }
+    if(!Number.isSafeInteger(a.offset)||a.offset<0||a.offset>agent.session.seq)fail('无效的会话事件位置')
+    const result=inspect(agent,a)
+    if(result.state!=='running')return result
+    if(method==='cancel'){
+      if(result.user_intervened)fail('会话已有其他输入，请在桌面版确认并手动停止')
+      await controller.cancel({sessionId:id})
+      return {state:'cancel_requested'}
+    }
+    if(result.phase!==(a.phase??'running'))return result
+    await sleep(id,signal)
+    return inspect(agent,a)
+  }
+}
+
+export function apply(ctx){
+  const handler=bridge(ctx)
+  ctx.effect(()=>serve(handler,message=>ctx.logger?.warn(message)),'Agent Baton Desktop IPC')
+}

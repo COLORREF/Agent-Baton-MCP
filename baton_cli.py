@@ -173,10 +173,22 @@ def account_flow(request, state, action, method, cancel):
     raise ValueError("等待授权超时，请刷新账号状态或重新登录。")
 
 
-def query_dsh(runtime, entry, node_path):
-    result = sp.run([runtime, str(ROOT / "src/dsh-models.mjs"), str(workspace()), entry, node_path],
+def desktop_plugin(runtime, action):
+    result = sp.run([runtime, str(ROOT / "src/desktop-plugin.mjs"), action], cwd=ROOT,
+                    creationflags=HIDDEN, capture_output=True, timeout=20)
+    if result.returncode:
+        raise ValueError(result.stderr.decode("utf-8", "replace").strip())
+    return result.stdout.decode("utf-8").strip()
+
+
+def query_dsh(runtime, entry, node_path, backend="acp", auto="true"):
+    result = sp.run([runtime, str(ROOT / "src/dsh-models.mjs"), str(workspace()), entry, node_path, backend, auto],
                     cwd=ROOT, creationflags=HIDDEN, capture_output=True, timeout=140, check=True)
     catalog = json.loads(result.stdout)
+    if backend == "desktop" and not catalog.get("models"):
+        raise ValueError(catalog.get("error") or "桌面版没有可用模型，请检查模型设置。")
     if not catalog.get("models"):
         raise ValueError("未获取到模型。请检查 DSH 入口、运行环境及 ACP 配置中的供应商凭据。")
+    if catalog.get("backend") != backend:
+        raise ValueError("模型来源与所选启动方式不一致。请确认配置工具与 src 来自同一版本，重新打开后再查询。")
     return catalog
