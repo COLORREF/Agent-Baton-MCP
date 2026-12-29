@@ -6,6 +6,9 @@ import re
 import tempfile
 from pathlib import Path
 
+from ..config import ROOT
+from .runtime import node
+
 try:
     import tomllib
 except ImportError:
@@ -97,3 +100,51 @@ def install(path, baseline, payload):
             os.link(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def desired(selected):
+    return registration(node(selected.strip()), ROOT / "src/server.mjs")
+
+
+def registration_status(selected):
+    """Report drift without changing the existing Codex registration."""
+    path = config_path()
+    _, name, item = inspect(path.read_bytes() if path.exists() else b"")
+    if item is None:
+        return f"{path}\n未注册 Agent Baton", []
+    expected = desired(selected)
+    diff = [k for k in expected if item.get(k) != expected[k]]
+    state = "需要更新 " + ", ".join(diff) if diff else "参数匹配"
+    if item.get("enabled") is False:
+        state += "（已禁用）"
+    args = item.get("args") or []
+    timeout = item.get("tool_timeout_sec", "未设置")
+    text = f"{name} · {state} · tool_timeout_sec = {timeout}"
+    if timeout != 3600:
+        text += "（建议 3600）"
+    values = [item.get("command") or "未指定", str(args[0] if args else "未指定")
+              + ("  --long-wait" if "--long-wait" in args else "")]
+    return text, values
+
+
+def prepare_registration(selected):
+    path = config_path()
+    old = path.read_bytes() if path.exists() else None
+    fields = desired(selected)
+    _, name, current = inspect(old or b"")
+    if current and (current.get("env") or {}).get("BATON_CONFIG"):
+        raise ValueError("已有 BATON_CONFIG 自定义路径，请手动核对接入配置。")
+    return path, old, patch(old or b"", fields), name, snippet(name, fields)
+
+
+def registration_snippet(selected):
+    path = config_path()
+    name = inspect(path.read_bytes())[1] if path.exists() and tomllib else "agent_baton"
+    return snippet(name, desired(selected))
+
+
+def prepare_skill():
+    path = skill_path()
+    content = (ROOT / "SKILL.md").read_bytes()
+    old = path.read_bytes() if path.exists() else None
+    return path, old, content

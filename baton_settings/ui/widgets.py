@@ -27,9 +27,9 @@ def wrap_text(text, width, measure):
 
 
 class Hint(ttk.Label):
-    def __init__(self, parent, text="", **options):
-        super().__init__(parent, style="Hint.TLabel", width=1, anchor="w", justify="left", **options)
-        self.face = font.Font(root=self, font=ttk.Style(self).lookup("Hint.TLabel", "font"))
+    def __init__(self, parent, text="", style="Hint.TLabel", **options):
+        super().__init__(parent, style=style, width=1, anchor="w", justify="left", **options)
+        self.face = font.Font(root=self, font=ttk.Style(self).lookup(style, "font"))
         self.source = text
         self.bind("<Configure>", self.reflow)
         self.bind("<Map>", self.reflow)
@@ -46,3 +46,7 @@ class Hint(ttk.Label):
         if rendered != self.cget("text"):
             self.configure(text=rendered)
             self.winfo_toplevel().schedule_layout()
+
+
+def label(parent, text, hint=False):
+    return Hint(parent, text) if hint else ttk.Label(parent, text=text)

@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import baton_storage as store
-import baton_cli
+from baton_settings import config as settings_config
+from baton_settings.services import runtime, storage as store
 
 
 class HostDiscovery(unittest.TestCase):
@@ -46,8 +46,8 @@ class Storage(unittest.TestCase):
         config = self.home / "package.json"
         custom = self.home / "自定义"
         config.write_text(json.dumps({"baton": {"dataDir": str(custom)}}))
-        with patch.object(baton_cli, "CONFIG", config):
-            self.assertEqual(baton_cli.workspace(), custom / "cli-setup")
+        with patch.object(settings_config, "CONFIG", config):
+            self.assertEqual(runtime.workspace(), custom / "cli-setup")
         self.assertFalse(self.root.exists())
         self.root = custom
         self.host(1, legacy=True)

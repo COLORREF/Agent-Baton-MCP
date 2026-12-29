@@ -1,61 +1,85 @@
-"""Configuration persistence and CLI operations shared by the settings pages."""
+"""CodeBuddy account flow, model queries and local configuration rules."""
 import http.client
+import json
+from pathlib import Path
+import os
+import re
 import secrets
 import socket
-import time
-import json
-import os
-from pathlib import Path
-import shutil
 import subprocess as sp
 import tempfile
+import time
 
-from baton_storage import data_root, check_folder
-
-ROOT = Path(__file__).resolve().parent
-CONFIG = ROOT / "package.json"
-HIDDEN = getattr(sp, "CREATE_NO_WINDOW", 0)
-
-def resolve(value):
-    return (ROOT / value).resolve()
+from ..config import ROOT, resolve
+from .runtime import HIDDEN, node, stop_host, workspace
+from .storage import check_folder
 
 
-def node(selected=None):
-    if selected is None:
-        selected = json.loads(CONFIG.read_text("utf-8-sig")).get("baton", {}).get("nodePath", "")
-    candidate = os.getenv("BATON_NODE") or selected or ROOT / "runtime/node.exe"
-    if not selected and not os.getenv("BATON_NODE") and not Path(candidate).is_file():
-        candidate = shutil.which("node.exe") or candidate
-    if not Path(candidate).is_absolute() or Path(candidate).name.lower() != "node.exe" or not Path(candidate).is_file():
-        raise ValueError("请在常规与接入中选择 node.exe，或检查 BATON_NODE。")
-    return str(Path(candidate).resolve())
+PASSWORD = re.compile(r"[-A-Za-z0-9._~+/=]{16,256}")
 
 
-def save_document(path, baseline, document):
-    # Do not overwrite concurrent edits or truncate a valid JSON file on failure.
-    payload = (json.dumps(document, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
-    temp = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-            temp = Path(f.name)
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-        if path.read_bytes() != baseline:
-            raise ValueError("文件已被其他程序修改。请重新加载后再编辑。")
-        os.replace(temp, path)
-        return payload
-    finally:
-        if temp:
-            temp.unlink(missing_ok=True)
+def available(entry):
+    return resolve(entry).is_file()
 
 
-def workspace():
-    settings = json.loads(CONFIG.read_text("utf-8-sig")).get("baton", {})
-    folder = data_root(settings.get("dataDir", "")) / "cli-setup"
+def entry_path(value):
+    path = Path(value)
+    return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+
+
+def command(entry, selected):
+    path = resolve(entry.strip())
+    if not path.is_file() or path.name.lower() != "codebuddy":
+        raise ValueError("请选择官方完整版的 bin/codebuddy 文件。")
+    return [node(selected.strip()), str(path)]
+
+
+def create_password(folder, value):
+    if not PASSWORD.fullmatch(value):
+        raise ValueError("密码长度或字符不符合要求。")
     check_folder(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", delete=False,
+                                     prefix="web-", suffix=".txt", dir=folder) as f:
+        f.write(value)
+    return f.name
+
+
+def password_source(cfg):
+    return next((key for key in ("password", "passwordEnv", "passwordFile") if cfg.get(key)), "random")
+
+
+def password_fields(existing, source, value):
+    ref = value.strip()
+    if source == "passwordFile" and not resolve(ref).is_file():
+        raise ValueError("请选择存在的密码文件。")
+    if source == "passwordEnv" and not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", ref):
+        raise ValueError("请输入有效的环境变量名。")
+    if source == "password" and not PASSWORD.fullmatch(value):
+        raise ValueError("网页密码应为 16–256 位字母、数字或 ._~+/=-，请勿使用账号密码。")
+    fields = {"password": "", "passwordFile": "", "passwordEnv": ""}
+    if source == "passwordEnv" and password_source(existing) == source:
+        fields["passwordFile"] = existing.get("passwordFile", "")
+    if source != "random":
+        fields[source] = ref
+    return fields
+
+
+def context_window(text):
+    value = text.strip().lower() or "default"
+    if value not in ("default", "lowest", "highest") and not re.fullmatch(r"[1-9][0-9]*(?:[.][0-9]+)?[km]?", value):
+        raise ValueError("上下文请填写 default、highest、lowest、1M、200K 或正整数。")
+    return value
+
+
+def model_options(info, selected):
+    selected = selected.strip() or info.get("current")
+    model = next((m for m in info.get("models", []) if m["id"] == selected), {})
+    caps = info.get("capabilities", {}) if selected == info.get("selected") else {}
+    base = ["default", "highest", "lowest"]
+    levels = base + caps.get("efforts", model.get("efforts") or [])
+    windows = base + [str(n) for n in caps.get("context_windows", [])]
+    return levels, windows, model.get("max_input_tokens"), caps.get("context_window")
 
 
 def cli_env():
@@ -72,20 +96,6 @@ def query_models(command, selected=""):
     if not result.get("models"):
         raise ValueError("无法获取模型。若显示已登录但认证失败，请退出 CLI 账号后重新登录。")
     return result
-
-
-def stop_host():
-    # Use the MCP's authenticated transport, without invoking any .cmd or .ps1.
-    source = """import {call} from './src/client.mjs';
-    try {await call('shutdown',{},undefined,false)}
-    catch(e){process.exitCode=e.message==='Still running'?2:1}"""
-    result = sp.run([node(), "--input-type=module", "-e", source], cwd=ROOT,
-                    env={**os.environ, "BATON_CONFIG": str(CONFIG)}, timeout=12,
-                    creationflags=HIDDEN, capture_output=True)
-    if result.returncode == 2:
-        raise ValueError("有进行中的任务，请在任务结束后重试。")
-    if result.returncode:
-        raise ValueError("停止失败，请检查 Node.js 路径与宿主状态。")
 
 
 def account_request(command, action, method, cancel):
@@ -171,40 +181,3 @@ def account_flow(request, state, action, method, cancel):
         if state.get("loginError") or not state.get("loginPending"):
             raise ValueError("登录未完成，请重新发起浏览器授权。")
     raise ValueError("等待授权超时，请刷新账号状态或重新登录。")
-
-
-def desktop_plugin_mode():
-    """Preselect an existing file installation without starting Node or Harness."""
-    home = Path(os.getenv("DSH_HOME") or Path.home() / ".dsh")
-    try:
-        profile = json.loads((home / "profiles/desktop/package.json").read_text("utf-8-sig"))
-        spec = profile.get("dependencies", {}).get("@local/agent-baton-dsh", "")
-        if isinstance(spec, str) and spec.startswith("file:"):
-            return "file"
-    except (OSError, ValueError, AttributeError):
-        pass  # The installer checks the full profile and reports any errors.
-    return "link"
-
-
-def desktop_plugin(runtime, action, mode="link"):
-    args = [runtime, str(ROOT / "src/desktop-plugin.mjs"), action]
-    if action == "install":
-        args.append(mode)
-    result = sp.run(args, cwd=ROOT,
-                    creationflags=HIDDEN, capture_output=True, timeout=20)
-    if result.returncode:
-        raise ValueError(result.stderr.decode("utf-8", "replace").strip())
-    return result.stdout.decode("utf-8").strip()
-
-
-def query_dsh(runtime, entry, node_path, backend="acp", auto="true"):
-    result = sp.run([runtime, str(ROOT / "src/dsh-models.mjs"), str(workspace()), entry, node_path, backend, auto],
-                    cwd=ROOT, creationflags=HIDDEN, capture_output=True, timeout=140, check=True)
-    catalog = json.loads(result.stdout)
-    if backend == "desktop" and not catalog.get("models"):
-        raise ValueError(catalog.get("error") or "桌面版没有可用模型，请检查模型设置。")
-    if not catalog.get("models"):
-        raise ValueError("未获取到模型。请检查 DSH 入口、运行环境及 ACP 配置中的供应商凭据。")
-    if catalog.get("backend") != backend:
-        raise ValueError("模型来源与所选启动方式不一致。请确认配置工具与 src 来自同一版本，重新打开后再查询。")
-    return catalog

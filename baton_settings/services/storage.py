@@ -5,7 +5,10 @@ import os
 from pathlib import Path
 import re
 import stat
-from baton_recycle import recycle
+
+from ..config import ROOT
+from .recycle import recycle
+
 
 TAG = re.compile(r"[0-9a-f]{24}")
 TITLES = {"backups": "升级备份 · 可能含密码", "credentials": "网页密码文件",
@@ -13,7 +16,7 @@ TITLES = {"backups": "升级备份 · 可能含密码", "credentials": "网页�
 
 
 def default_root():
-    return Path(__file__).resolve().parent / ".agent-baton"
+    return ROOT / ".agent-baton"
 
 
 def legacy_root():
@@ -170,3 +173,30 @@ def clean(root, selected):
     if current != selected:
         raise ValueError("数据或服务状态已变化，请刷新。")
     recycle(selected.path)
+
+
+def has_legacy_data(original):
+    return legacy_root().is_dir() and original != str(legacy_root())
+
+
+def apply_location(settings, target):
+    check_folder(target)
+    value = "" if target == default_root() else str(target)
+    if value != settings.get("dataDir", ""):
+        settings["dataDir"] = value
+
+
+def open_folder(folder):
+    if not folder.is_dir():
+        raise ValueError("尚未创建数据目录。首次使用时会自动创建。")
+    os.startfile(folder)
+
+
+def clean_selected(root, items):
+    errors = []
+    for item in items:
+        try:
+            clean(root, item)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{item.path.name} · {exc}")
+    return errors

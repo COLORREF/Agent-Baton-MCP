@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-import baton_codex as codex
+from baton_settings.services import codex
 
 
 class Registration(unittest.TestCase):

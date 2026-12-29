@@ -1,11 +1,10 @@
 """Data location, inventory and explicit cleanup actions for the settings window."""
 from datetime import datetime
-import os
 import tkinter as tk
-from baton_widgets import Hint
 from tkinter import filedialog, messagebox, ttk
 
-import baton_storage as storage
+from ...services import storage
+from ..widgets import Hint
 
 
 def size_text(n):
@@ -70,7 +69,7 @@ class DataPage(ttk.Frame):
         self.original = settings.get("dataDir", "")
         self.show_default.set(False)
         self.default_toggle.pack_forget()
-        if storage.legacy_root().is_dir() and self.original != str(storage.legacy_root()):
+        if storage.has_legacy_data(self.original):
             self.default_toggle.pack(anchor="w", before=self.divider, pady=(6, 0))
         self.location.set(self.original or str(storage.default_root()))
         self.items = []
@@ -81,11 +80,13 @@ class DataPage(ttk.Frame):
         return storage.data_root(self.location.get().strip())
 
     def apply(self, settings):
-        target = self.target()
-        storage.check_folder(target)
-        value = "" if target == storage.default_root() else str(target)
-        if value != self.original:
-            settings["dataDir"] = value
+        storage.apply_location(settings, self.target())
+
+    def snapshot(self):
+        return self.location.get()
+
+    def on_show(self):
+        self.refresh()
 
     def describe(self, *_):
         try:
@@ -102,9 +103,7 @@ class DataPage(ttk.Frame):
             self.location.set(path)
 
     def open_root(self):
-        if not self.root.is_dir():
-            raise ValueError("尚未创建数据目录。首次使用时会自动创建。")
-        os.startfile(self.root)
+        storage.open_folder(self.root)
 
     def refresh(self):
         self.items = []
@@ -161,12 +160,7 @@ class DataPage(ttk.Frame):
                 "清理密码文件会影响登录，备份和历史也可能被移走。确认移至 Windows 回收站？")
         if not messagebox.askyesno("清理数据", text, default="no", parent=self):
             return
-        errors = []
-        for item in items:
-            try:
-                storage.clean(self.root, item)
-            except (OSError, ValueError) as exc:
-                errors.append(f"{item.path.name} · {exc}")
+        errors = storage.clean_selected(self.root, items)
         self.refresh()
         self.app.status.set(f"已移至系统回收站 {len(items)-len(errors)} 项，跳过 {len(errors)} 项。")
         if errors:

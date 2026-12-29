@@ -1,7 +1,6 @@
 param([switch]$Versioned)
 $ErrorActionPreference = 'Stop'
-$helpers = 'baton_recycle.py','baton_widgets.py','baton_codex.py','baton_cli.py','baton_adapters.py','baton_storage.py','baton_data_ui.py'
-$files = 'src','src/node.cmd','baton.cmd','SKILL.md','AgentBaton.pyw','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
+$files = 'src','src/node.cmd','baton.cmd','SKILL.md','AgentBaton.pyw','baton_settings','codex-baton.cmd','README.md','configure.ps1','approve.cmd','login.cmd','stop.cmd','pack.ps1','LICENSE','package.example.json','docs','.gitignore','.gitattributes'
 $files += 'plugins/agent-baton-dsh/package.json','plugins/agent-baton-dsh/cordis.patch.yml',
     'plugins/agent-baton-dsh/index.mjs','plugins/agent-baton-dsh/wire.mjs',
     'plugins/agent-baton-dsh/icon.svg','plugins/agent-baton-dsh/locale/en.json',
@@ -17,9 +16,10 @@ if ($Versioned) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::Open($target + '.tmp','Create')
 try {
-    foreach ($name in ($files + $helpers)) {
+    foreach ($name in $files) {
         $path = Join-Path $PSScriptRoot $name
         $items = if ($name -eq 'src') { Get-ChildItem $path -File -Filter '*.mjs' }
+                 elseif ($name -eq 'baton_settings') { Get-ChildItem -LiteralPath $path -File -Filter '*.py' -Recurse | Sort-Object FullName }
                  elseif ($name -eq 'docs') { Get-ChildItem $path -File -Filter '*.md' }
                  else { Get-Item -Force -LiteralPath $path }
         foreach ($item in $items) {

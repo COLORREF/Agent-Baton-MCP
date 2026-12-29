@@ -109,16 +109,17 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 | `plugins/agent-baton-dsh/` | DeepSeek Harness 桌面 Host 插件及本地通信协议 |
 | `test/` | 离线测试与真实委派测试 |
 | `docs/` | 使用指南、提交规范、阶段性调研和实测记录 |
-| `AgentBaton.pyw` | 配置窗口、导航、委派与等待设置 |
-| `baton_adapters.py`、`baton_cli.py` | 助手设置、CLI 操作与本地配置读写 |
-| `baton_data_ui.py`、`baton_storage.py`、`baton_recycle.py` | 数据页、目录识别与清理 |
-| `baton_codex.py` | Codex 接入与用户技能 |
+| `AgentBaton.pyw` | Windows 配置工具启动入口 |
+| `baton_settings/config.py` | 安装路径、配置读写、通用设置和等待参数校验 |
+| `baton_settings/services/` | CodeBuddy、DSH、Codex 接入、运行环境与数据清理逻辑 |
+| `baton_settings/ui/` | 窗口布局、主题、通用控件、页面调度和后台任务 |
+| `baton_settings/ui/pages/` | 常规、数据、各助手、路由和等待页面 |
 | `configure.ps1`、`pack.ps1` | 生成接入配置、构建源码包 |
 | `runtime/`、`dist/` | 可选的开发测试环境和生成的分发包，Git 忽略 |
 
 ## 参与开发
 
-**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs`、`test/dsh.mjs` 和 `test/desktop.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+**提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs`、`test/dsh.mjs`、`test/desktop.mjs` 和 `test/desktop-plugin.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查配置窗口、接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
 [桌面集成测试](docs/desktop.md)使用本机 Harness Host、临时 Profile 和本地模拟供应商，涵盖原生审批、用户提问、重连、取消和 MCP 静默等待。
 
