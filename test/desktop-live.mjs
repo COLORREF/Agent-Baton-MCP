@@ -14,6 +14,7 @@ import {manage} from '../src/desktop-plugin.mjs'
 import {request} from '../plugins/agent-baton-dsh/wire.mjs'
 
 const desktop=process.argv[2]
+const mode=process.argv[3]??'link'
 if(!desktop||!path.isAbsolute(desktop))throw Error('Pass Desktop installation directory')
 const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'baton-dsh-host-'))
 const profile=path.join(cwd,'profiles','desktop')
@@ -22,9 +23,10 @@ fs.mkdirSync(profile,{recursive:true})
 fs.writeFileSync(path.join(profile,'package.json'),JSON.stringify({name:'dsh-profile-desktop',private:true,
   dsh:{profile:{bundles:['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','@deepseek-ai/dsh-desktop-host']}}}))
 fs.writeFileSync(path.join(profile,'cordis.yml'),'[]\n')
-assert.equal(manage('install'),true)
-assert.equal(manage('install'),true)
+assert.equal(manage('install',mode),true)
+assert.equal(manage('install',mode),true)
 assert.equal(manage('status'),true)
+console.log('Testing Desktop bridge installation:',mode)
 let requests=0
 const llm=http.createServer(async(req,res)=>{
   let body=''

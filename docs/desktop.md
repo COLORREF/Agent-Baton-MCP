@@ -5,21 +5,36 @@
 ## 首次启用
 
 1. 启动一次 DeepSeek Harness 桌面版，确认模型可用。退出应用，包括系统托盘中的实例。
-2. 打开 AgentBaton.pyw，在 DeepSeek Harness 页勾选启用并选择“桌面版 · 原生会话与审批（推荐）”。点击“安装桥接插件”。该操作立即生效，独立于保存按钮。
+2. 打开 AgentBaton.pyw，在 DeepSeek Harness 页勾选启用并选择“桌面版 · 原生会话与审批（推荐）”。选择插件安装方式，点击“一键安装插件”。安装会直接更新桌面插件清单，独立于保存按钮。
 3. 保持“自动启动桌面版”开启，点击“获取模型”。若安装位置特殊，可指定 DeepSeek Harness.exe 绝对路径。模型列表来自桌面 Host，不复制 API Key。模型 ID 含供应商前缀，建议从列表选择。默认模型留空、思考等级为 default 时沿用原生选择。
 4. 保存配置并重启 MCP。若已有运行中任务，先等待它结束。切换到桌面后端不改变不同助手的优先级，指定 harness 为 dsh 可直接使用 DeepSeek。
 
 **列表和桌面下拉菜单不同？** 查看默认模型旁的来源及查询结果提示。切换到桌面版后重新获取，列表按桌面供应商名称和自定义模型名称显示。保存时使用完整模型 ID。通过桌面安装目录里的 dsh.cmd 启动仍属于 ACP，使用独立配置。某些 DSH 版本还会把目录里缺少的 ACP 当前模型补到首位。若看不到桌面版选项，请确认打开的是包含桥接插件的新版 AgentBaton.pyw。
 
-命令行也可以管理当前用户的桥接插件。请用同一 Windows 用户，在本项目根目录执行。安装和卸载前均需退出 Harness。
+## 安装、更新与切换
+
+| 安装方式 | 适用场景 | 更新插件 |
+| --- | --- | --- |
+| `link`（默认推荐） | 桌面版通过目录链接加载本项目中的插件。请保留项目原路径 | 原地更新项目后重启 Harness |
+| `file` | 桌面版保存独立副本，可移动项目目录，也适合无法创建目录链接的环境 | 更新项目后再次点击“一键安装插件” |
+
+切换时请先完全退出 Harness，选择另一模式并点击“一键安装插件”，无需先卸载。要移动使用 `link` 的项目，请在移动前切换到 `file` 或卸载插件。移动项目后还需更新 Codex 的 MCP 路径。已停用的插件在重新安装时会重新加入桌面加载清单。“检查安装”只读检查当前模式和注册状态，实际连接请用“获取模型”验证。
+
+也可以用同一 Windows 用户在项目根目录执行以下命令。安装和卸载前均需退出 Harness。
 
 ```powershell
-node src/desktop-plugin.mjs install
+node src/desktop-plugin.mjs install link
+node src/desktop-plugin.mjs install file
 node src/desktop-plugin.mjs status
 node src/desktop-plugin.mjs uninstall
 ```
 
-上面三行分别用于安装、检查和卸载，按需单独执行。status 仅检查注册，实际连接用获取模型验证。安装程序在 DSH_HOME 下的 agent-baton/backups 备份 profiles/desktop/package.json，再登记本地依赖和 bundle，在该 Profile 的 node_modules 下创建指向 plugins/agent-baton-dsh 的目录链接。默认 DSH_HOME 为用户目录下的 .dsh。不会改动 cordis.patch.yml、官方安装文件或凭据。只能从可信目录加载插件。移动或删除项目目录前先卸载插件。更新插件代码后须完全退出并重启 Harness。卸载保留备份和本地通信密钥。
+前两行按需选一，省略模式时沿用 `link`。后两行分别用于检查和卸载。默认 DSH_HOME 为用户目录下的 `.dsh`。写入前，安装程序在 `agent-baton/backups` 备份 `profiles/desktop/package.json`，再登记本地依赖和 bundle。重复安装相同内容不会重复备份。
+
+- `link` 在桌面 Profile 的 `node_modules/@local/agent-baton-dsh` 创建指向本项目 `plugins/agent-baton-dsh` 的目录链接。
+- `file` 在桌面 Profile 保存 `file:./.agent-baton-dsh` 本地依赖，并把发行包中的插件文件复制到 `node_modules/@local/agent-baton-dsh`。切换或卸载时会移除受管副本。若发现其他来源的同名插件或副本被手动修改，安装程序会停止并提示检查。
+
+安装不会改动桌面 Profile 的 `cordis.patch.yml`、官方安装文件或凭据。只从可信目录安装插件。卸载保留备份和本地通信密钥。
 
 ## 配置与使用
 
@@ -56,8 +71,9 @@ node src/desktop-plugin.mjs uninstall
 在项目根目录运行离线测试和可选的真实 Host 集成测试。集成测试需要安装桌面版，并允许创建临时目录链接、命名管道和本机回环服务。
 
 ```powershell
-node --test test/desktop.mjs
-node test/desktop-live.mjs "$env:LOCALAPPDATA\Programs\DeepSeek Harness"
+node --test test/desktop.mjs test/desktop-plugin.mjs
+node test/desktop-live.mjs "$env:LOCALAPPDATA\Programs\DeepSeek Harness" link
+node test/desktop-live.mjs "$env:LOCALAPPDATA\Programs\DeepSeek Harness" file
 ```
 
 本次实测为 Windows x64、Harness 0.4.0-rc.1。桥接使用内部服务，升级 Harness 后应复测。集成测试以独立 DSH_HOME 启动安装包自带的 Desktop Host，本机模拟供应商产生回复和工具请求。测试覆盖插件安装卸载、选模、续聊、并发、跨目录拒绝、Baton 宿主重启、原生审批与提问等待、取消和 MCP 前台结果。不使用日常账号完成推理，也不操作桌面审批按钮。界面验收需另行确认侧栏选中、流式显示、用户批准或拒绝后的完整交互。

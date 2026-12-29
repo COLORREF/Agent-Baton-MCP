@@ -8,7 +8,7 @@ import tkinter as tk
 from baton_widgets import Hint
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from baton_cli import ROOT, resolve, node, query_models, account_request, query_dsh, desktop_plugin
+from baton_cli import ROOT, resolve, node, query_models, account_request, query_dsh, desktop_plugin, desktop_plugin_mode
 from baton_storage import check_folder
 
 
@@ -370,16 +370,33 @@ class DeepSeekPage(ttk.Frame):
         ttk.Checkbutton(self.acp_row, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").pack(anchor="w")
         self.bridge = ttk.Frame(self)
         ttk.Checkbutton(self.bridge, variable=self.auto_launch, text="委派或获取模型时自动启动桌面版").pack(anchor="w")
-        Hint(self.bridge, "安装或卸载前请完全退出 Harness。插件链接到本项目，移动目录前请先卸载。").pack(fill="x", pady=6)
-        for action, title in (("status", "检查注册"), ("install", "安装桥接插件"), ("uninstall", "卸载桥接插件")):
-            ttk.Button(self.bridge, text=title, command=lambda a=action: self.manage(a)).pack(side="left", padx=3)
+        self.plugin_panel = ttk.Frame(self)
+        row = ttk.Frame(self.plugin_panel)
+        row.pack(fill="x", pady=(6, 4))
+        label(row, "插件安装  ").pack(side="left")
+        self.install_modes = ttk.Combobox(row, state="readonly", width=11, values=("link（推荐）", "file"))
+        self.install_modes.current(1 if desktop_plugin_mode() == "file" else 0)
+        self.install_modes.pack(side="left")
+        self.install_button = ttk.Button(row, text="一键安装插件", width=-1, style="Save.TButton",
+                                         command=lambda: self.manage("install"))
+        self.install_button.pack(side="left", padx=6)
+        ttk.Button(row, text="检查安装", width=-1, command=lambda: self.manage("status")).pack(side="left")
+        ttk.Button(row, text="卸载", width=-1, command=lambda: self.manage("uninstall")).pack(side="left", padx=6)
+        Hint(self.plugin_panel, "link 链接到本项目，更新后重启 DSH 即可，需保留原目录。\n"
+             "file 安装独立副本，可移动本项目，插件更新后需重新安装。").pack(fill="x")
+        Hint(self.plugin_panel, "安装或卸载前请完全退出 DSH。选择另一模式再安装即可切换，无需保存配置。",
+             foreground="#995000").pack(fill="x", pady=(4, 0))
 
     def manage(self, action):
-        if action != "status" and not messagebox.askokcancel("桌面桥接插件",
-                "请先完全退出 Harness。将备份并更新 Desktop 的插件清单及本项目链接。继续操作？", parent=self):
+        if self.app.busy:
             return
+        if action == "uninstall" and not messagebox.askokcancel("卸载桌面桥接插件",
+                "请先完全退出 DSH。将备份桌面插件清单并移除当前插件链接或副本。继续卸载？", parent=self):
+            return
+        mode = "file" if self.install_modes.current() == 1 else "link"
         runtime = node(self.app.node_path.get().strip())
-        self.app.run("正在检查桌面插件…", lambda: desktop_plugin(runtime, action), self.app.status.set)
+        text = {"install": f"正在安装桌面插件（{mode}）…", "status": "正在检查桌面插件…", "uninstall": "正在卸载桌面插件…"}
+        self.app.run(text[action], lambda: desktop_plugin(runtime, action, mode), self.app.status.set)
 
     def browse_node(self):
         path = filedialog.askopenfilename(parent=self, filetypes=[("Node.js", "node.exe")])
@@ -419,6 +436,9 @@ class DeepSeekPage(ttk.Frame):
         self.bridge.pack_forget()
         self.acp_row.pack_forget()
         (self.bridge if native else self.acp_row).pack(fill="x")
+        self.plugin_panel.pack_forget()
+        if native:
+            self.plugin_panel.pack(fill="x", before=self.model_row)
         self.model_label.configure(text="桌面版模型  " if native else "ACP 模型  ")
         self.model_hint.set_text("使用桌面版的供应商与自定义名称。留空沿用桌面默认模型，审批和提问在 Harness 内处理。"
                                  if native else "ACP 使用独立配置，可能额外列出当前模型。要使用桌面自定义名称，请切换到桌面版。")

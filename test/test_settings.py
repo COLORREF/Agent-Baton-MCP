@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import runpy
@@ -6,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 
-from baton_cli import query_dsh
+from baton_cli import desktop_plugin_mode, query_dsh
 from baton_widgets import wrap_text
 
 
@@ -37,7 +38,7 @@ class SettingsLayout(unittest.TestCase):
             window.wm_deiconify()
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
-                patch.dict(os.environ, CODEX_HOME=tmp), patch.object(settings, "deiconify", transparent), \
+                patch.dict(os.environ, CODEX_HOME=tmp, DSH_HOME=tmp), patch.object(settings, "deiconify", transparent), \
                 patch.dict(settings.__init__.__globals__, CONFIG=Path(tmp) / "package.json"):
             app = settings()
             try:
@@ -62,12 +63,37 @@ class SettingsLayout(unittest.TestCase):
                 self.assertIn("推荐", dsh.mode.get())
                 self.assertEqual(dsh.launch(True), ("", "", "desktop", "true"))
                 self.assertFalse(dsh.sync_warning.winfo_ismapped())
+                self.assertTrue(dsh.plugin_panel.winfo_ismapped())
+                self.assertIn("link（推荐）", dsh.install_modes.get())
+                profile = Path(tmp) / "profiles/desktop"
+                profile.mkdir(parents=True)
+                (profile / "package.json").write_text(json.dumps({
+                    "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-desktop-host"]}}
+                }), encoding="utf-8")
+                before_install = app.snapshot()
+                with patch.object(app, "run", side_effect=lambda text, work, done: done(work())), \
+                        patch("baton_adapters.messagebox.showerror") as errors, \
+                        patch("baton_adapters.messagebox.askokcancel", return_value=True) as confirm:
+                    for index, mode in ((0, "link"), (1, "file")):
+                        dsh.install_modes.current(index)
+                        dsh.install_button.invoke()
+                        errors.assert_not_called()
+                        self.assertIn(f"已安装（{mode}）", app.status.get())
+                        self.assertEqual(desktop_plugin_mode(), mode)
+                        dsh.manage("status")
+                        self.assertIn(f"已安装（{mode}）", app.status.get())
+                    confirm.assert_not_called()
+                    dsh.manage("uninstall")
+                    confirm.assert_called_once()
+                    self.assertIn("已卸载", app.status.get())
+                self.assertEqual(app.snapshot(), before_install)
                 for mode in (dsh.CMD, dsh.CUSTOM, dsh.AUTO):
                     dsh.modes.current(mode)
                     dsh.modes.event_generate("<<ComboboxSelected>>")
                     app.update()
                     self.assertEqual(dsh.launch(False)[2], "acp")
                     self.assertTrue(dsh.sync_warning.winfo_ismapped())
+                    self.assertFalse(dsh.plugin_panel.winfo_ismapped())
                     warning = dsh.sync_warning.cget("text").replace("\n", "")
                     self.assertIn("无法将对话实时同步", warning)
                     self.assertIn("不会按工作区自动分类", warning)

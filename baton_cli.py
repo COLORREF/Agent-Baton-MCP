@@ -173,8 +173,24 @@ def account_flow(request, state, action, method, cancel):
     raise ValueError("等待授权超时，请刷新账号状态或重新登录。")
 
 
-def desktop_plugin(runtime, action):
-    result = sp.run([runtime, str(ROOT / "src/desktop-plugin.mjs"), action], cwd=ROOT,
+def desktop_plugin_mode():
+    """Preselect an existing file installation without starting Node or Harness."""
+    home = Path(os.getenv("DSH_HOME") or Path.home() / ".dsh")
+    try:
+        profile = json.loads((home / "profiles/desktop/package.json").read_text("utf-8-sig"))
+        spec = profile.get("dependencies", {}).get("@local/agent-baton-dsh", "")
+        if isinstance(spec, str) and spec.startswith("file:"):
+            return "file"
+    except (OSError, ValueError, AttributeError):
+        pass  # The installer checks the full profile and reports any errors.
+    return "link"
+
+
+def desktop_plugin(runtime, action, mode="link"):
+    args = [runtime, str(ROOT / "src/desktop-plugin.mjs"), action]
+    if action == "install":
+        args.append(mode)
+    result = sp.run(args, cwd=ROOT,
                     creationflags=HIDDEN, capture_output=True, timeout=20)
     if result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace").strip())
