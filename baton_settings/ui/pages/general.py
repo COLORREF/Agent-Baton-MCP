@@ -46,7 +46,9 @@ class GeneralPage(ttk.Frame):
         ttk.Button(self, text="停止空闲服务", command=self.stop).pack(anchor="w", pady=12)
 
     def load(self, settings):
-        self.node_path.set(settings.get("nodePath", ""))
+        selected = settings.get("nodePath", "")
+        if self.node_path.get() != selected:
+            self.node_path.set(selected)
         self.idle.set(settings.get("idleMinutes", 90))
         self.detect()
 

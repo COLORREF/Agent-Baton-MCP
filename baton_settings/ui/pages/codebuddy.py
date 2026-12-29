@@ -85,7 +85,6 @@ class CodeBuddyPage(ttk.Frame):
         self.account_text.pack(side="left")
         self.site = ttk.Combobox(bar, values=("中国站", "国际站"), state="readonly", width=9)
         self.site.current(0)
-        self.entry.trace_add("write", lambda *_: self.account_text.configure(text="账号状态待刷新"))
         self.site.pack(side="right")
         ttk.Button(bar, text="刷新状态", command=self.account).pack(side="right", padx=8)
         self.cancel = None
@@ -101,6 +100,8 @@ class CodeBuddyPage(ttk.Frame):
         self.refresh.grid(row=4, column=2, sticky="e")
         label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=5, column=1, columnspan=2, sticky="ew")
         self.options = ModelOptions(self)
+        self.entry.trace_add("write", self.invalidate)
+        self.app.node_path.trace_add("write", self.invalidate)
         label(self, "思考等级").grid(row=6, column=0, sticky="nw", pady=(16, 0))
         self.options.grid(row=6, column=1, columnspan=2, sticky="ew", pady=8)
         label(self, "启动选项").grid(row=7, column=0, sticky="w")
@@ -130,6 +131,12 @@ class CodeBuddyPage(ttk.Frame):
         ttk.Checkbutton(self, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").grid(
             row=12, column=1, columnspan=2, sticky="w")
 
+    def invalidate(self, *_):
+        self.account_text.configure(text="账号状态待刷新")
+        self.models.configure(values=())
+        self.options.info = {}
+        self.options.refresh()
+
     def sync(self, event=None):
         idx = self.modes.index(self.mode.get())
         self.ref.configure(textvariable=self.refs[self.mode.get()], state="normal" if idx else "disabled",
@@ -153,7 +160,6 @@ class CodeBuddyPage(ttk.Frame):
         value = filedialog.askopenfilename(parent=self.app, title="选择 CodeBuddy 完整版入口")
         if value:
             self.entry.set(codebuddy.entry_path(value))
-            self.models.configure(values=())
 
     def password_file(self):
         value = filedialog.askopenfilename(parent=self.app, title="选择本机私有密码文件")
@@ -189,7 +195,7 @@ class CodeBuddyPage(ttk.Frame):
         self.sync()
 
     def snapshot(self):
-        return (self.enabled.get(), self.entry.get(), self.model.get(), self.web.get(), self.console.get(),
+        return (self.enabled.get(), self.entry.get().strip(), self.model.get().strip(), self.web.get(), self.console.get(),
                 self.mode_id.get(), self.dialogs.get(), self.effort.get(), self.window.get(),
                 self.mode.get(), self.refs[self.mode.get()].get())
 
@@ -229,12 +235,12 @@ class CodeBuddyPage(ttk.Frame):
             if state is None or self.cancel.is_set():
                 self.app.status.set("已取消等待。可刷新账号状态。")
                 return
-            if self.entry.get().strip() != saved_entry:
+            if self.launch_key() != saved_entry:
                 self.app.status.set("入口已改变，请重新刷新。")
                 return
             if not state["authenticated"]:
+                self.invalidate()
                 self.account_text.configure(text="未登录")
-                self.models.configure(values=())
                 self.app.status.set("点击登录，在浏览器完成官方授权。")
                 return
             account = state.get("account") or {}
@@ -245,7 +251,7 @@ class CodeBuddyPage(ttk.Frame):
                 self.fetch()
             else:
                 self.app.status.set("当前账号可用。")
-        saved_entry = self.entry.get().strip()
+        saved_entry = self.launch_key()
         text = {"login": "请在浏览器中授权，已登录则直接刷新模型。",
                 "switch": "正在切换账号，请在浏览器中登录新账号。",
                 "logout": "正在退出当前账号。", "status": "正在检测 CodeBuddy 登录状态…"}
@@ -262,10 +268,15 @@ class CodeBuddyPage(ttk.Frame):
                                + "\n确定继续？", parent=self.app, default="no"):
             self.account("switch" if switch else "logout")
 
+    def launch_key(self):
+        return self.entry.get().strip(), self.app.node_path.get().strip()
+
     def fetch(self):
         command = self.command()
+        key = self.launch_key()
+
         def done(result):
-            if command != self.command():
+            if key != self.launch_key():
                 self.app.status.set("CLI 路径已更改，请重新查询。")
                 return
             self.options.update_models(result)

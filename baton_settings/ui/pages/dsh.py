@@ -57,7 +57,7 @@ class DeepSeekPage(ttk.Frame):
         self.model_hint = Hint(self)
         self.model_hint.pack(fill="x")
         self.modes.bind("<<ComboboxSelected>>", self.sync)
-        for var in (self.entry, self.node_path):
+        for var in (self.entry, self.node_path, self.app.node_path):
             var.trace_add("write", self.invalidate)
         label(self, "思考等级").pack(anchor="w", pady=(16, 6))
         ttk.Combobox(self, textvariable=self.effort, state="readonly",
@@ -114,9 +114,13 @@ class DeepSeekPage(ttk.Frame):
 
     def sync(self, event=None):
         mode = self.modes.current()
+        if event and mode == self.previous_mode:
+            return
         self.invalidate()
         native = mode == self.DESKTOP
         switched = native != self.native
+        if event and self.previous_mode in (self.CMD, self.CUSTOM):
+            self.entries[self.previous_mode] = self.entry.get()
         if event and switched:
             self.remember()
             self.restore(native)
@@ -142,8 +146,10 @@ class DeepSeekPage(ttk.Frame):
         self.pick.configure(state="disabled" if mode == self.AUTO else "normal")
         if mode == self.AUTO:
             self.entry.set(dsh.desktop_path())
-        elif event and not native and (not switched or mode != self.acp_mode):
-            self.entry.set(dsh.desktop_path() if mode == self.CMD else "")
+        elif event and not native:
+            if mode not in self.entries:
+                self.entries[mode] = dsh.desktop_path() if mode == self.CMD else ""
+            self.entry.set(self.entries[mode])
         self.info.set_text([
             "在桌面版实时查看对话，按工作区归类。首次使用请安装桥接插件。可指定 DeepSeek Harness.exe 或留空自动检测。",
             "使用桌面版自带的 dsh.cmd，无需另选 Node.js。" if self.entry.get() else "未检测到桌面版，请手动指定入口。",
@@ -163,10 +169,11 @@ class DeepSeekPage(ttk.Frame):
 
     def fetch(self):
         launch = self.launch(True)
-        runtime = node(self.app.node_path.get().strip())
+        selected_node = self.app.node_path.get().strip()
+        runtime = node(selected_node)
 
         def done(result):
-            if launch != self.launch(False):
+            if selected_node != self.app.node_path.get().strip() or launch != self.launch(False):
                 self.app.status.set("入口已变更，请重新获取模型。")
                 return
             self.populate(result)
@@ -195,8 +202,7 @@ class DeepSeekPage(ttk.Frame):
         if self.native:
             self.saved_desktop = self.preferences(self.DESKTOP)
         else:
-            self.acp_mode = self.previous_mode
-            self.saved_acp = self.preferences(self.acp_mode)
+            self.saved_acp = self.preferences(self.previous_mode)
 
     def restore(self, native):
         saved = self.saved_desktop if native else self.saved_acp
@@ -213,7 +219,7 @@ class DeepSeekPage(ttk.Frame):
         self.enabled.set(cfg.get("enabled", False))
         self.saved_acp = dsh.Preferences.from_config(cfg, "entry")
         self.saved_desktop = dsh.Preferences.from_config(desktop, "exe")
-        self.acp_mode = dsh.acp_launcher(self.saved_acp.entry)
+        self.entries = {dsh.acp_launcher(self.saved_acp.entry): self.saved_acp.entry}
         self.auto_launch.set(desktop.get("autoLaunch", True))
         mode = dsh.launcher(cfg)
         self.modes.current(mode)

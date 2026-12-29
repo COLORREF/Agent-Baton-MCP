@@ -249,3 +249,55 @@ class SettingsLayout(unittest.TestCase):
         self.assertEqual(app.doc["baton"]["waiting"]["progressMinutes"], 5)
         self.assertEqual(app.waiting.wait_mode.get(), "periodic")
         self.assertFalse(app.has_changes())
+
+    def test_repeat_and_switch_launchers_retain_manual_paths(self):
+        app = self.app
+        dsh = app.pages[1]
+        app.show(dsh)
+
+        def select(mode):
+            dsh.modes.current(mode)
+            dsh.modes.event_generate("<<ComboboxSelected>>")
+            app.update()
+
+        paths = {dsh.CMD: "D:/Local Tools/dsh.cmd", dsh.CUSTOM: "D:/Other Tools/bin.js"}
+        for mode, path in paths.items():
+            select(mode)
+            dsh.entry.set(path)
+            select(mode)
+            self.assertEqual(dsh.entry.get(), path)
+        for mode in (dsh.DESKTOP, dsh.CMD, dsh.AUTO, dsh.CUSTOM):
+            select(mode)
+            if mode in paths:
+                self.assertEqual(dsh.entry.get(), paths[mode])
+        app.save()
+        self.assertEqual(app.doc["baton"]["dsh"]["entry"], paths[dsh.CUSTOM])
+        select(dsh.CUSTOM)
+        self.assertFalse(app.has_changes())
+
+    def test_cli_change_invalidates_stale_results_and_keeps_preferences(self):
+        app = self.app
+        code, dsh = app.pages
+        code.model.set("cb")
+        code.options.update_models({"models": [{"id": "cb", "efforts": ["low"]}]})
+        with patch.object(app, "run") as run, patch.object(code, "command", return_value=["node", "codebuddy"]):
+            code.fetch()
+            done = run.call_args.args[2]
+            code.entry.set("D:/new/codebuddy")
+            done({"models": [{"id": "old"}]})
+        self.assertFalse(code.models["values"])
+        self.assertFalse(code.options.info)
+        self.assertEqual(code.model.get(), "cb")
+        self.assertIn("重新查询", app.status.get())
+
+        catalog = {"models": [{"id": "p/flash", "name": "Flash"}]}
+        dsh.model.set("p/flash")
+        dsh.populate(catalog)
+        with patch.object(app, "run") as run, patch("baton_settings.ui.pages.dsh.node", return_value="node"):
+            dsh.fetch()
+            done = run.call_args.args[2]
+            app.node_path.set("D:/changed/node.exe")
+            done(catalog)
+        self.assertFalse(dsh.choices)
+        self.assertEqual(dsh.model_id(), "p/flash")
+        self.assertIn("重新获取", app.status.get())
