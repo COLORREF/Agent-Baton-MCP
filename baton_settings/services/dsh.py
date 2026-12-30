@@ -42,6 +42,10 @@ def launcher(cfg):
 
 
 def desktop_path(native=False):
+    if native:
+        path = Path.home() / "AppData/Local/Programs/DeepSeek Harness/DeepSeek Harness.exe"
+        if path.is_file():
+            return str(path)
     for key, sub in (("LOCALAPPDATA", "Programs"), ("ProgramFiles", "")):
         if os.getenv(key):
             path = Path(os.environ[key]) / sub / "DeepSeek Harness" / (

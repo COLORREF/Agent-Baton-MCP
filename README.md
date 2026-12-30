@@ -17,6 +17,12 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 
 Codex、CLI 和配置工具共用本地 Node.js 设置。同一用户、配置文件及数据目录下，换版本或修改普通设置后仍能查询历史、等待和取消原任务。CodeBuddy 和 DSH 的自定义 JS 入口可各自指定专用 Node.js，留空沿用公共版本。[运行时选择与升级步骤](docs/usage.md#运行时选择与升级)
 
+## 环境诊断与任务恢复
+
+打开 `AgentBaton.pyw → 环境诊断`，点击“一键诊断”。默认只检查本机，验证 Codex 注册和 MCP 握手，检查运行时、后台任务、日志、助手入口及 DSH 插件。选中检查项可看详情或跳到对应设置。复制脱敏报告会排除路径、模型名、凭据和会话内容。
+
+等待断线时先保留原 `run_id`。客户端会尝试重连，桌面插件可按原请求核对已保存的回复。需要人工复核时启动 DSH，再点击“复核中断任务”或运行 `.\baton.cmd recover`。恢复不会重新发送消息。详情见[故障处理](docs/usage.md#环境诊断与任务恢复)。
+
 ## 等待、审批和网页登录
 
 - **升级后先检查接入。** 在“常规与接入”点“检测接入”，核对安装目录和 `tool_timeout_sec = 3600`。如需调整，点“更新 Codex 接入”并确认，然后重启 Codex。自动检测与更新需要 Python 3.11+。普通保存只修改本地 package.json。
@@ -124,7 +130,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
 **提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs`、`test/dsh.mjs`、`test/desktop.mjs` 和 `test/desktop-plugin.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查配置窗口、接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
 
-Windows 上可设置 `BATON_TEST_PRIMARY` 和 `BATON_TEST_NODE` 为两个版本的 node.exe 绝对路径，分别作为公共版本和专用版本，验证跨版本委派、等待、取消和服务切换。测试使用临时目录和本地模拟助手。
+另用 `node --test test/recovery.mjs` 验证回执丢失、任务复核和禁止重复发送。Windows 上可设置 `BATON_TEST_PRIMARY` 和 `BATON_TEST_NODE` 为两个版本的 node.exe 绝对路径，分别作为公共版本和专用版本，验证跨版本委派、等待、取消和服务切换。测试使用临时目录和本地模拟助手。
 
 [桌面集成测试](docs/desktop.md)使用本机 Harness Host、临时 Profile 和本地模拟供应商，涵盖原生审批、用户提问、重连、取消和 MCP 静默等待。
 

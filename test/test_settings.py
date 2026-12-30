@@ -275,6 +275,31 @@ class SettingsLayout(unittest.TestCase):
         select(dsh.CUSTOM)
         self.assertFalse(app.has_changes())
 
+    def test_diagnostics_is_transient_and_recovery_requires_confirmation(self):
+        from baton_settings.services import diagnostics
+        app = self.app
+        page = app.diagnostics
+        app.show(page)
+        rows = [diagnostics.Finding("DSH", "建议", "检查插件", "private-path", "dsh")]
+        with patch.object(app, "run", side_effect=lambda text, work, done: done(work())), \
+                patch.object(diagnostics, "diagnose", return_value=rows) as check, \
+                patch.object(diagnostics, "recover") as recover, \
+                patch("tkinter.messagebox.askokcancel", return_value=False):
+            page.start.invoke()
+            app.update()
+            check.assert_called_once_with(False)
+            self.assertIn("private-path", page.detail.source)
+            with patch.object(page, "clipboard_clear"), patch.object(page, "clipboard_append") as copy:
+                page.copy()
+                self.assertNotIn("private-path", copy.call_args.args[0])
+            page.recover()
+            recover.assert_not_called()
+            page.go.invoke()
+            self.assertIs(app.active, app.pages[1])
+            self.assertFalse(app.has_changes())
+            app.read()
+            self.assertFalse(page.rows)
+
     def test_codebuddy_runtime_is_optional_and_does_not_replace_global(self):
         app = self.app
         code = app.pages[0]

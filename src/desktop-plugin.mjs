@@ -188,6 +188,25 @@ export function manage(action,mode){
   return state.enabled&&state.complete
 }
 
+// Only describe an untrusted dependency. Never load code from a foreign checkout.
+export function pluginStatus(){
+  const profile=path.resolve(process.env.DSH_HOME||path.join(os.homedir(),'.dsh'),'profiles/desktop')
+  const manifest=path.join(profile,'package.json')
+  if(!stat(manifest)?.isFile())return {state:'no_profile'}
+  const doc=JSON.parse(fs.readFileSync(manifest,'utf8').replace(/^\uFEFF/,''))
+  const spec=doc.dependencies?.[name]
+  const match=typeof spec==='string'&&/^(link|file):(.+)$/.exec(spec)
+  const source=match?path.resolve(profile,match[2].replace(/^~(?=[\\/])/,()=>os.homedir())):undefined
+  const detail={source,mode:match?.[1],enabled:doc.dsh?.profile?.bundles?.includes(name)}
+  if(match?.[1]==='link'&&!same(source,plugin))return {...detail,state:'foreign'}
+  let data
+  try{data=inspect(profile)}catch{return {...detail,state:'conflict'}}
+  if(!data.complete)return {...detail,state:!spec&&!data.installed&&!data.enabled?'missing':'incomplete'}
+  const {version}=JSON.parse(fs.readFileSync(path.join(data.target,'package.json'),'utf8'))
+  const outdated=data.mode==='file'&&data.digest!==contents(plugin).digest
+  return {...detail,version,outdated,state:data.enabled?'enabled':'disabled'}
+}
+
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
     const [action,mode]=process.argv.slice(2)

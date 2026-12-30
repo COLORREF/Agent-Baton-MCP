@@ -34,15 +34,18 @@ async function fixture(t){
   const write=doc=>fs.writeFileSync(file,JSON.stringify(doc))
   const read=()=>JSON.parse(fs.readFileSync(file,'utf8'))
   write(original)
-  const {manage}=await import(pathToFileURL(script))
-  return {file,read,write,backup,target,source,snapshot,manage}
+  const {manage,pluginStatus}=await import(pathToFileURL(script))
+  return {file,read,write,backup,target,source,snapshot,manage,pluginStatus}
 }
 
 test('the default link and independent file installation switch in both directions',async t=>{
-  const {file,read,backup,target,source,snapshot,manage}=await fixture(t)
+  const {file,read,backup,target,source,snapshot,manage,pluginStatus}=await fixture(t)
+  assert.equal(pluginStatus().state,'missing')
   assert.equal(manage('status'),false)
   assert.equal(fs.existsSync(backup),false)
   assert.equal(manage('install'),true)
+  assert.equal(pluginStatus().state,'enabled')
+  assert.equal(pluginStatus().mode,'link')
   assert.ok(read().dependencies[name].startsWith('link:'))
   assert.equal(fs.realpathSync.native(target),fs.realpathSync.native(source))
   assert.equal(manage('install','link'),true)
@@ -66,6 +69,7 @@ test('the default link and independent file installation switch in both directio
   assert.equal(manage('install','file'),true)
   assert.equal(fs.readdirSync(backup).length,2)
   fs.appendFileSync(path.join(source,'index.mjs'),'\n// simulated upgrade\n')
+  assert.equal(pluginStatus().outdated,true)
   assert.doesNotMatch(fs.readFileSync(path.join(target,'index.mjs'),'utf8'),/simulated upgrade/)
   assert.equal(manage('install','file'),true)
   assert.match(fs.readFileSync(path.join(target,'index.mjs'),'utf8'),/simulated upgrade/)
@@ -80,12 +84,17 @@ test('the default link and independent file installation switch in both directio
 })
 
 test('a disabled legacy link can be re-enabled and an independent copy removed after relocation',async t=>{
-  const {read,write,target,source,snapshot,manage}=await fixture(t)
+  const {read,write,target,source,snapshot,manage,pluginStatus}=await fixture(t)
   fs.mkdirSync(path.dirname(target),{recursive:true})
   fs.symlinkSync(source,target,'junction')
   const doc=read()
+  doc.dependencies[name]='link:../foreign'
+  write(doc)
+  assert.equal(pluginStatus().state,'foreign')
+  assert.deepEqual(read(),doc)
   doc.dependencies[name]='link:'+source.replaceAll('\\','/')
   write(doc)
+  assert.equal(pluginStatus().state,'disabled')
   assert.equal(manage('status'),false)
   assert.equal(manage('install','link'),true)
   assert.equal(manage('install','file'),true)

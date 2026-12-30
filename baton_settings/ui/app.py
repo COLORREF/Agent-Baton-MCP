@@ -7,7 +7,7 @@ from tkinter import messagebox
 
 from .. import config
 from ..services import storage
-from .pages import ADAPTERS, DataPage, GeneralPage, RoutingPage, WaitingPage
+from .pages import ADAPTERS, DataPage, DiagnosticsPage, GeneralPage, RoutingPage, WaitingPage
 from .window import SettingsWindow
 
 
@@ -20,11 +20,12 @@ class Settings(SettingsWindow):
         self.node_path = tk.StringVar(self)
         self.general = GeneralPage(self)
         self.data = DataPage(self)
+        self.diagnostics = DiagnosticsPage(self)
         self.pages = [cls(self) for cls in ADAPTERS]
         self.routing = RoutingPage(self)
         self.waiting = WaitingPage(self)
         self.forms = (self.general, self.routing, self.waiting, *self.pages, self.data)
-        self.group("环境", [("常规与接入", self.general), ("数据与清理", self.data)])
+        self.group("环境", [("常规与接入", self.general), ("环境诊断", self.diagnostics), ("数据与清理", self.data)])
         self.group("助手", [(p.title, p) for p in self.pages])
         self.group("委派", [("委派路由", self.routing), ("等待与汇报", self.waiting)])
         self.build_footer(self.save, self.reload)
@@ -53,6 +54,7 @@ class Settings(SettingsWindow):
         for page in self.forms:
             page.load(settings)
         self.raw, self.doc = raw, doc
+        self.diagnostics.invalidate()
         self.status.set("已加载本地配置。保存后请重启 MCP。")
         self.baseline = self.snapshot()
 

@@ -1,6 +1,6 @@
 // Opt-in: run the installed Desktop Host with a disposable profile, no GUI
 // and a loopback-only model. Never connect to the user's real Desktop.
-import {spawn} from 'node:child_process'
+import {spawn,execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
@@ -63,25 +63,33 @@ fs.writeFileSync(path.join(profile,'cordis.patch.yml'),[
 const resources=path.join(desktop,'resources')
 const runtime=path.join(resources,fs.existsSync(path.join(resources,'app'))?'app':'app.asar','dsh')
 const entry=path.join(runtime,'node_modules','@deepseek-ai','dsh-desktop-host','lib','index.js')
-const child=spawn(path.join(desktop,'DeepSeek Harness.exe'),['--expose-internals',entry,runtime,profile,path.join(resources,'runtime','primary-runtime')],{
-  cwd,windowsHide:true,stdio:['ignore','pipe','pipe','ipc'],
-  env:{...process.env,ELECTRON_RUN_AS_NODE:'1',DSH_PERMISSION_MODE:'workspace-write',USERPROFILE:cwd,HOME:cwd,BATON_TEST_KEY:'test-only'}
-})
-let log=''
-for(const stream of [child.stdout,child.stderr])stream.on('data',x=>{log=(log+x).slice(-16000)})
-const ready=new Promise((ok,no)=>{
-  const timer=setTimeout(()=>no(Error('startup timeout')),40000)
-  timer.unref()
-  child.on('message',m=>{
-    if(m.type==='starting')child.send({type:'desktop-auth',secret:randomBytes(32).toString('base64url')})
-    if(m.type==='fatal')no(Error(m.message))
-    if(m.type==='ready')ok()
+let child,log=''
+function startDesktop(){
+  child=spawn(path.join(desktop,'DeepSeek Harness.exe'),['--expose-internals',entry,runtime,profile,path.join(resources,'runtime','primary-runtime')],{
+    cwd,windowsHide:true,stdio:['ignore','pipe','pipe','ipc'],
+    env:{...process.env,ELECTRON_RUN_AS_NODE:'1',DSH_PERMISSION_MODE:'workspace-write',USERPROFILE:cwd,HOME:cwd,BATON_TEST_KEY:'test-only'}
   })
-  child.on('error',no)
-  child.on('exit',code=>no(Error('Desktop Host exit '+code)))
-})
+  for(const stream of [child.stdout,child.stderr])stream.on('data',x=>{log=(log+x).slice(-16000)})
+  return new Promise((ok,no)=>{
+    const timer=setTimeout(()=>no(Error('startup timeout')),40000)
+    timer.unref()
+    child.on('message',m=>{
+      if(m.type==='starting')child.send({type:'desktop-auth',secret:randomBytes(32).toString('base64url')})
+      if(m.type==='fatal')no(Error(m.message))
+      if(m.type==='ready')ok()
+    })
+    child.on('error',no)
+    child.on('exit',code=>no(Error('Desktop Host exit '+code)))
+  })
+}
+async function stopDesktop(){
+  if(child.signalCode||child.exitCode!==null)return
+  if(child.connected)child.send({type:'shutdown'})
+  if(child.exitCode===null)await Promise.race([once(child,'exit'),delay(5000,null,{ref:false})])
+  if(child.exitCode===null){child.kill();await once(child,'exit')}
+}
 try{
-  await ready
+  await startDesktop()
   console.log('Desktop Host ready',await request('ping'))
   const models=await request('models',{cwd})
   console.log('catalog',models.current,models.models.filter(m=>m.provider==='baton-test'))
@@ -110,11 +118,19 @@ try{
     const hold=await call('send',{cwd,message:'hold-test'})
     for(let i=0;i<100&&requests===baseline;i++)await delay(100)
     assert.ok(requests>baseline)
+    const report=JSON.parse(execFileSync(process.execPath,['src/diagnostics.mjs','--catalog'],{windowsHide:true,timeout:18000}))
+    assert.equal(report.host.active,1)
+    assert.equal(report.bridge.passiveHistory,true)
+    assert.equal(report.plugin.state,'enabled')
+    assert.equal(report.catalog.count,2)
+    assert.equal(requests,baseline+1)
     await assert.rejects(call('send',{cwd,session_id:hold.session_id,message:'duplicate'}),/busy/)
+    const pending=call('wait',{run_ids:[hold.run_id],timeout_ms:950})
+    await delay(150)
     const exited=once(host,'exit')
     host.kill()
     await exited
-    assert.equal((await call('wait',{run_ids:[hold.run_id],timeout_ms:250})).state,'wait_timeout')
+    assert.equal((await pending).state,'wait_timeout')
     assert.equal(requests,baseline+1)
     const second=path.join(cwd,'second project')
     fs.mkdirSync(second)
@@ -145,6 +161,34 @@ try{
       assert.equal(JSON.parse(result.content[0].text).summary,'local-one')
       console.log('MCP foreground receipt passed')
     }finally{server.stdin.end()}
+    await call('shutdown')
+    await delay(400)
+    await stopDesktop()
+    const journal=path.join((await import('../src/config.mjs')).dir,'runs.json')
+    const records=JSON.parse(fs.readFileSync(journal,'utf8'))
+    const lost=records.find(x=>x.run_id===first.run_id)
+    Object.assign(lost,{state:'interrupted',error:'lost connection',summary:undefined})
+    fs.writeFileSync(journal,JSON.stringify(records))
+    await startDesktop()
+    const count=requests
+    const restored=await wait(first)
+    assert.equal(restored.state,'turn_ended',JSON.stringify(restored))
+    assert.equal(restored.summary,'local-two')
+    assert.equal(restored.receipt_source,'desktop_history')
+    assert.equal(restored.recovered,true)
+    assert.equal(requests,count)
+    console.log('Recovered original receipt after Desktop Host restart without replay')
+    const crash=await call('send',{cwd,message:'hold-test-crash'})
+    for(let i=0;i<100&&requests===count;i++)await delay(100)
+    assert.equal(requests,count+1)
+    const gone=once(child,'exit')
+    child.kill()
+    await gone
+    await startDesktop()
+    const interrupted=await wait(crash)
+    console.log('Desktop process interrupted during generation',interrupted.state,interrupted.reason)
+    assert.equal(interrupted.state,'interrupted')
+    assert.equal(requests,count+1)
   }finally{
     for(const r of await call('history'))if(r.state==='running'){
       await call('cancel',{run_id:r.run_id}).catch(()=>{})
@@ -157,9 +201,7 @@ try{
   console.error(log.slice(-3200))
   throw e
 } finally{
-  if(child.connected)child.send({type:'shutdown'})
-  if(child.exitCode===null)await Promise.race([once(child,'exit'),delay(5000,null,{ref:false})])
-  if(child.exitCode===null)child.kill()
+  await stopDesktop()
   llm.closeAllConnections()
   llm.close()
   assert.equal(manage('uninstall'),false)
