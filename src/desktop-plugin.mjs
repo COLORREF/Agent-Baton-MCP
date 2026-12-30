@@ -61,16 +61,16 @@ function copyDigest(root){
   return digest
 }
 
-function dependencyMode(dep,profile,snapshot){
+function dependencyMode(dep,profile,snapshot,linkSource){
   if(dep===undefined)return
   const match=typeof dep==='string'&&/^(file|link):(.+)$/.exec(dep)
   if(!match)conflict()
   const target=path.resolve(profile,match[2].replace(/^~(?=[\\/])/,()=>os.homedir()))
-  if(!same(target,match[1]==='link'?plugin:snapshot))conflict()
+  if(!same(target,match[1]==='link'?linkSource:snapshot))conflict()
   return match[1]
 }
 
-function inspect(profile){
+function inspect(profile,from){
   const file=path.join(profile,'package.json')
   if(!stat(file)?.isFile())throw Error('请先启动一次 DeepSeek Harness 桌面版，完成初始化后完全退出。')
   const before=fs.readFileSync(file,'utf8')
@@ -79,7 +79,10 @@ function inspect(profile){
   if(!Array.isArray(bundles)||!bundles.includes('@deepseek-ai/dsh-desktop-host'))throw Error('无法识别桌面 Profile。')
   const target=path.join(profile,'node_modules',name)
   const snapshot=path.join(profile,'.agent-baton-dsh')
-  const mode=dependencyMode(doc.dependencies?.[name],profile,snapshot)
+  const mode=dependencyMode(doc.dependencies?.[name],profile,snapshot,from||plugin)
+  if(from&&(!path.isAbsolute(from)||same(from,plugin)||mode!=='link'||
+    path.basename(from)!=='agent-baton-dsh'||path.basename(path.dirname(from))!=='plugins'||
+    (process.platform==='win32'&&!/^[a-z]:[\\/]/i.test(from))))conflict()
   const enabled=bundles.includes(name)
   for(const parent of [path.join(profile,'node_modules'),path.dirname(target)]){
     if(stat(parent)?.isSymbolicLink())conflict()
@@ -87,13 +90,17 @@ function inspect(profile){
   const existing=stat(target)
   let installed,digest
   if(existing?.isSymbolicLink()){
-    if(!same(fs.realpathSync.native(target),fs.realpathSync.native(plugin)))conflict()
+    // Compare the junction itself, even when its old installation was moved.
+    // Never execute or traverse the former source during a rebind.
+    const dest=path.resolve(path.dirname(target),fs.readlinkSync(target))
+    if(!same(dest,from||plugin))conflict()
     installed='link'
   }else if(existing){
     digest=copyDigest(target)
     installed='file'
   }
   const saved=stat(snapshot)?copyDigest(snapshot):undefined
+  if(from&&installed!=='link')conflict()
   if((installed&&mode&&installed!==mode)||(saved&&mode==='link'))conflict()
   const complete=!!mode&&installed===mode&&(mode==='link'||saved===digest)
   return {file,before,doc,bundles,target,snapshot,mode,enabled,installed,digest,saved,complete}
@@ -101,10 +108,11 @@ function inspect(profile){
 
 // Stage both the installed package and the independent file: source in the
 // profile. Keep the former entries until the manifest has been committed.
-function replace(state,mode,source,work,backup){
+function replace(state,mode,source,work,backup,enabled,toggle){
   const {file,before,doc,bundles,target,snapshot,installed,saved}=state
-  if(mode){
-    if(!state.enabled)bundles.push(name)
+  if(enabled&&!state.enabled)bundles.push(name)
+  if(!enabled)doc.dsh.profile.bundles=bundles.filter(x=>x!==name)
+  if(!toggle&&mode){
     doc.dependencies??={}
     doc.dependencies[name]=specs[mode]
     fs.mkdirSync(path.dirname(target),{recursive:true})
@@ -119,8 +127,7 @@ function replace(state,mode,source,work,backup){
       writeCopy(path.join(work,'source'),source)
       writeCopy(path.join(work,'next'),source)
     }
-  }else{
-    doc.dsh.profile.bundles=bundles.filter(x=>x!==name)
+  }else if(!toggle){
     if(doc.dependencies)delete doc.dependencies[name]
   }
   const temp=path.join(work,'package.json')
@@ -137,10 +144,12 @@ function replace(state,mode,source,work,backup){
   }
   unchanged()
   try{
-    if(installed)move(target,path.join(work,'previous'))
-    if(saved)move(snapshot,path.join(work,'old-source'))
-    if(mode==='file')move(path.join(work,'source'),snapshot)
-    if(mode)move(path.join(work,'next'),target)
+    if(!toggle){
+      if(installed)move(target,path.join(work,'previous'))
+      if(saved)move(snapshot,path.join(work,'old-source'))
+      if(mode==='file')move(path.join(work,'source'),snapshot)
+      if(mode)move(path.join(work,'next'),target)
+    }
     unchanged()
     fs.renameSync(temp,file)
   }catch(e){
@@ -149,9 +158,10 @@ function replace(state,mode,source,work,backup){
   }
 }
 
-function run(action,mode='link'){
-  if(!['install','uninstall','status'].includes(action)||!['link','file'].includes(mode))
-    throw Error('使用 install [link|file]、uninstall 或 status')
+function run(action,mode='link',from){
+  if(!['install','uninstall','status','enable','disable','update','rebind'].includes(action)||!['link','file'].includes(mode))
+    throw Error('使用 install [link|file]、enable、disable、update、rebind <原插件目录>、uninstall 或 status')
+  if(action==='rebind'&&(!from||mode!=='link'))throw Error('请先检查安装并确认原插件目录。')
   const home=path.resolve(process.env.DSH_HOME||path.join(os.homedir(),'.dsh'))
   const profile=path.join(home,'profiles','desktop')
   if(action==='status')return inspect(profile)
@@ -164,13 +174,23 @@ function run(action,mode='link'){
   }
   let committed=false
   try{
-    const state=inspect(profile)
-    const install=action==='install'
-    const source=install?contents(plugin):null
-    if(install&&state.enabled&&state.complete&&state.mode===mode&&
+    const state=inspect(profile,action==='rebind'?from:undefined)
+    const toggle=action==='enable'||action==='disable'
+    if((toggle||action==='update')&&!state.complete)throw Error('请先安装或修复本目录的插件。')
+    const enabled=action==='install'||action==='enable'||(['update','rebind'].includes(action)&&state.enabled)
+    if(toggle&&state.enabled===enabled)return state
+    if(action==='update'){
+      if(state.mode!=='file')throw Error('link 直接使用本目录的文件，请重启 Harness。')
+      mode='file'
+    }
+    if(action==='uninstall'){
+      if(!state.enabled&&!state.mode&&!state.installed&&!state.saved)return state
+      mode=null
+    }
+    const source=mode&&!toggle?contents(plugin):null
+    if(source&&action!=='rebind'&&state.enabled===enabled&&state.complete&&state.mode===mode&&
        (mode==='link'||state.digest===source.digest))return state
-    if(!install&&!state.enabled&&!state.mode&&!state.installed&&!state.saved)return state
-    replace(state,install?mode:null,source,work,path.join(home,'agent-baton','backups'))
+    replace(state,mode,source,work,path.join(home,'agent-baton','backups'),enabled,toggle)
     committed=true
     return inspect(profile)
   }finally{
@@ -185,8 +205,8 @@ function run(action,mode='link'){
   }
 }
 
-export function manage(action,mode){
-  const state=run(action,mode)
+export function manage(action,mode,from){
+  const state=run(action,mode,from)
   return state.enabled&&state.complete
 }
 
@@ -200,7 +220,11 @@ export function pluginStatus(){
   const match=typeof spec==='string'&&/^(link|file):(.+)$/.exec(spec)
   const source=match?path.resolve(profile,match[2].replace(/^~(?=[\\/])/,()=>os.homedir())):undefined
   const detail={source,mode:match?.[1],enabled:doc.dsh?.profile?.bundles?.includes(name)}
-  if(match?.[1]==='link'&&!same(source,plugin))return {...detail,state:'foreign'}
+  if(match?.[1]==='link'&&!same(source,plugin)){
+    let canRebind=false
+    try{canRebind=inspect(profile,source).complete}catch{}
+    return {...detail,state:'foreign',canRebind}
+  }
   let data
   try{data=inspect(profile)}catch{return {...detail,state:'conflict'}}
   if(!data.complete)return {...detail,state:!spec&&!data.installed&&!data.enabled?'missing':'incomplete'}
@@ -209,13 +233,35 @@ export function pluginStatus(){
   return {...detail,version,outdated,state:data.enabled?'enabled':'disabled'}
 }
 
+async function connection(){
+  const {request,protocol}=await import('../plugins/agent-baton-dsh/wire.mjs')
+  try{
+    const live=await request('ping',{},2000)
+    return {protocol,bridge:{protocol:live.protocol,version:live.version,passiveHistory:live.passiveHistory}}
+  }catch(e){
+    const error=['ENOENT','ECONNREFUSED'].includes(e.code)?'offline':e.code==='ETIMEDOUT'?'timeout':'failed'
+    return {protocol,bridge:{error}}
+  }
+}
+
+async function main([action,arg]){
+  if(action==='report'){
+    const {version}=await import('./config.mjs')
+    const bundled=JSON.parse(fs.readFileSync(path.join(plugin,'package.json'),'utf8')).version
+    const current=pluginStatus()
+    console.log(JSON.stringify({local:plugin,version,bundled,plugin:current,...await connection()}))
+    return
+  }
+  if(action!=='status'&&(await connection()).bridge.error!=='offline')
+    throw Error('桌面桥接仍在运行或无法确认连接状态。请完全退出 Harness 后再修改插件。')
+  const state=action==='rebind'?run(action,'link',arg):run(action,arg)
+  if(action==='uninstall')console.log('桌面桥接插件已卸载。')
+  else if(!state.complete)console.log(state.mode||state.installed||state.enabled?'插件安装不完整，请重新安装。':'桌面桥接插件未安装。')
+  else console.log('桌面桥接插件已安装（'+state.mode+'），'+(state.enabled?'已启用。':'已停用。'))
+}
+
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
-    const [action,mode]=process.argv.slice(2)
-    const state=run(action,mode)
-    if(action==='uninstall')console.log('桌面桥接插件已卸载。')
-    else if(!state.complete)console.log(state.mode||state.installed||state.enabled?'插件安装不完整，请重新安装。':'桌面桥接插件未安装。')
-    else if(action==='install')console.log('桌面桥接插件已安装（'+state.mode+'），请启动 Harness 并获取模型验证连接。')
-    else console.log('桌面桥接插件已安装（'+state.mode+'），'+(state.enabled?'已注册。':'尚未启用。'))
+    await main(process.argv.slice(2))
   }catch(e){console.error(e.message);process.exitCode=1}
 }

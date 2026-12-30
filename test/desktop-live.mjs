@@ -91,6 +91,14 @@ async function stopDesktop(){
 try{
   await startDesktop()
   console.log('Desktop Host ready',await request('ping'))
+  const plugin=action=>execFileSync(process.execPath,['src/desktop-plugin.mjs',action],
+    {windowsHide:true,timeout:10000,stdio:'pipe'})
+  const check=JSON.parse(plugin('report'))
+  assert.equal(check.version,check.bridge.version)
+  assert.equal(check.protocol,check.bridge.protocol)
+  assert.equal(check.plugin.mode,mode)
+  assert.throws(()=>plugin('disable'),/完全退出/)
+  assert.equal(manage('status'),true)
   const models=await request('models',{cwd})
   console.log('catalog',models.current,models.models.filter(m=>m.provider==='baton-test'))
   assert.equal(models.current,'baton-test/one')

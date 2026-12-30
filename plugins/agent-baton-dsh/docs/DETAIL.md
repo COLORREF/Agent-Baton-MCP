@@ -20,6 +20,6 @@ This plugin connects Agent Baton MCP to DeepSeek Harness Desktop on the same Win
 
 The plugin receives tasks through a local named pipe. Protect the bridge key in your user directory. If the connection drops, check the original session before retrying to avoid duplicate work.
 
-Configure the connection in **AgentBaton.pyw**. Finish active tasks before disabling this plugin. ACP mode works independently.
+Open **AgentBaton.pyw → DeepSeek Harness → 检查安装与连接** to check the installation source, registration and live connection. Finish active tasks and exit Desktop before changing the plugin. Restart Desktop to load a linked update. Use the manual copy update for file installations. ACP mode works independently.
 
 [Agent Baton MCP project](https://github.com/COLORREF/Agent-Baton-MCP)

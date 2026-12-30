@@ -16,9 +16,18 @@
 | 安装方式 | 适用场景 | 更新插件 |
 | --- | --- | --- |
 | `link`（默认推荐） | 桌面版通过目录链接加载本项目中的插件。请保留项目原路径 | 原地更新项目后重启 Harness |
-| `file` | 桌面版保存独立副本，可移动项目目录，也适合无法创建目录链接的环境 | 更新项目后再次点击“一键安装插件” |
+| `file` | 桌面版保存独立副本，可移动项目目录，也适合无法创建目录链接的环境 | 退出 Harness，点击“检查安装与连接”后手动选择“更新副本” |
 
-切换时请先完全退出 Harness，选择另一模式并点击“一键安装插件”，无需先卸载。要移动使用 `link` 的项目，请在移动前切换到 `file` 或卸载插件。移动项目后还需更新 Codex 的 MCP 路径。已停用的插件在重新安装时会重新加入桌面加载清单。“检查安装”只读检查当前模式和注册状态，实际连接请用“获取模型”验证。
+点击 **检查安装与连接** 查看本地 MCP 和随附插件版本、实际安装目录与模式、清单启用状态、运行中插件版本、协议及历史复核能力。检查只读取配置和发送本地握手，不启动应用或模型。桌面关闭时显示未连接属于正常情况。若已启用却无法连接，请确认桌面组件开关、插件目录、协议版本和 DSH_HOME。
+
+先结束任务、完全退出 Harness，再检查一次。桥接在线或握手异常时禁止从配置工具和命令行改动插件。插件已停用时无法通过握手判断桌面是否退出，请同时检查系统托盘。
+
+- **启用 / 停用** 只改桌面加载清单，保留已安装文件。插件自身的组件开关仍由 Harness 管理。
+- **更新副本** 仅在 file 内容与随附插件不同时可用。仅替换通过校验的受管副本，保留启用状态。不会联网下载或定时更新。
+- **改绑到本目录** 适用于旧项目移动或切换到另一套安装。仅在清单与实际链接均指向相同的旧 `plugins/agent-baton-dsh` 时可用，包括旧目录已移动的情况。确认两个路径后只替换目录链接并更新登记，保留原项目和启用状态。若两处不一致，请先人工核对。
+- **一键安装插件** 用于首次安装、修复缺失的受管文件或切换模式。该操作会启用插件。**卸载** 移除登记和受管文件，保留原项目和会话。
+
+修改后重新启动桌面，点击“检查安装与连接”。移动项目后还需更新 Codex 的 MCP 路径。桌面模式需要已启用且可连接的插件，ACP 模式独立运行。
 
 也可以用同一 Windows 用户在项目根目录执行以下命令。安装和卸载前均需退出 Harness。
 
@@ -26,10 +35,15 @@
 node src/desktop-plugin.mjs install link
 node src/desktop-plugin.mjs install file
 node src/desktop-plugin.mjs status
+node src/desktop-plugin.mjs report
+node src/desktop-plugin.mjs disable
+node src/desktop-plugin.mjs enable
+node src/desktop-plugin.mjs update
+node src/desktop-plugin.mjs rebind "D:\旧安装\plugins\agent-baton-dsh"
 node src/desktop-plugin.mjs uninstall
 ```
 
-前两行按需选一，省略模式时沿用 `link`。后两行分别用于检查和卸载。默认 DSH_HOME 为用户目录下的 `.dsh`。写入前，安装程序在 `agent-baton/backups` 备份 `profiles/desktop/package.json`，再登记本地依赖和 bundle。重复安装相同内容不会重复备份。
+按需选择单条命令。install 省略模式时沿用 `link`。status 检查本目录的安装，report 返回包含实时连接的 JSON。rebind 的参数须与实际原链接相符。默认 DSH_HOME 为用户目录下的 `.dsh`。修改前，安装程序在 `agent-baton/backups` 备份 `profiles/desktop/package.json`。重复安装相同内容不会重复备份。
 
 - `link` 在桌面 Profile 的 `node_modules/@local/agent-baton-dsh` 创建指向本项目 `plugins/agent-baton-dsh` 的目录链接。
 - `file` 在桌面 Profile 保存 `file:./.agent-baton-dsh` 本地依赖，并把发行包中的插件文件复制到 `node_modules/@local/agent-baton-dsh`。切换或卸载时会移除受管副本。若发现其他来源的同名插件或副本被手动修改，安装程序会停止并提示检查。

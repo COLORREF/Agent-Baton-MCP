@@ -79,23 +79,70 @@ class DeepSeekPage(ttk.Frame):
         self.install_button = ttk.Button(row, text="一键安装插件", width=-1, style="Save.TButton",
                                          command=lambda: self.manage("install"))
         self.install_button.pack(side="left", padx=6)
-        ttk.Button(row, text="检查安装", width=-1, command=lambda: self.manage("status")).pack(side="left")
-        ttk.Button(row, text="卸载", width=-1, command=lambda: self.manage("uninstall")).pack(side="left", padx=6)
+        ttk.Button(row, text="检查安装与连接", width=-1, command=lambda: self.manage("status")).pack(side="left")
         Hint(self.plugin_panel, "link 链接到本项目，更新后重启 DSH 即可，需保留原目录。\n"
              "file 安装独立副本，可移动本项目，插件更新后需重新安装。").pack(fill="x")
-        Hint(self.plugin_panel, "安装或卸载前请完全退出 DSH。选择另一模式再安装即可切换，无需保存配置。",
+        self.plugin_report = {}
+        self.plugin_info = Hint(self.plugin_panel, "检查安装与连接可查看来源、版本和启用状态，不启动桌面版。")
+        self.plugin_info.pack(fill="x", pady=6)
+        actions = ttk.Frame(self.plugin_panel)
+        actions.pack(fill="x")
+        self.plugin_buttons = {}
+        for key, title in (("enable", "启用"), ("disable", "停用"), ("update", "更新副本"),
+                           ("rebind", "改绑到本目录…"), ("uninstall", "卸载…")):
+            button = self.plugin_buttons[key] = ttk.Button(actions, text=title, width=-1, state="disabled",
+                                                          command=lambda action=key: self.manage(action))
+            button.pack(side="left", padx=(0, 6))
+        Hint(self.plugin_panel, "修改前请完全退出 DSH。切换模式请重新安装。操作立即生效，无需保存配置。",
              style="Warning.Hint.TLabel").pack(fill="x", pady=(4, 0))
 
     def manage(self, action):
         if self.app.busy:
             return
-        if action == "uninstall" and not messagebox.askokcancel("卸载桌面桥接插件",
-                "请先完全退出 DSH。将备份桌面插件清单并移除当前插件链接或副本。继续卸载？", parent=self):
-            return
         mode = "file" if self.install_modes.current() == 1 else "link"
+        info = self.plugin_report.get("plugin", {})
+        source = info.get("source")
+        if action == "rebind" and not info.get("canRebind"):
+            self.app.status.set("请先检查并核对原链接。")
+            return
+        confirmation = {
+            "uninstall": "将移除受管插件链接或副本，保留原项目、会话和模型配置。",
+            "disable": "将从桌面加载清单移除插件，保留安装文件。",
+            "enable": "将把已安装的插件加入桌面加载清单。",
+            "update": "将用本目录的插件替换受管 file 副本，保留当前启用状态。",
+            "rebind": f"原链接  {source}\n新链接  {self.plugin_report.get('local')}\n仅切换链接，保留原目录和启用状态。"
+        }.get(action)
+        if confirmation and not messagebox.askokcancel("管理桌面桥接插件",
+                f"{confirmation}\n\n请完全退出 DSH。操作会备份桌面插件清单。继续？", parent=self, default="cancel"):
+            return
         runtime = node(self.app.node_path.get().strip())
-        text = {"install": f"正在安装桌面插件（{mode}）…", "status": "正在检查桌面插件…", "uninstall": "正在卸载桌面插件…"}
-        self.app.run(text[action], lambda: dsh.desktop_plugin(runtime, action, mode), self.app.status.set)
+        text = "正在检查桌面插件和实时连接…" if action == "status" else "正在更新本机桌面插件设置…"
+        self.app.run(text, lambda: dsh.manage_plugin(runtime, action, mode, source),
+                     lambda report: self.display_plugin(report, action))
+
+    def display_plugin(self, report, action):
+        self.plugin_report = report
+        self.plugin_info.set_text(report["detail"])
+        self.app.status.set(report["message"])
+        info = report["plugin"]
+        offline = report["bridge"].get("error") == "offline"
+        state = info["state"]
+        allowed = set()
+        if state in ("enabled", "disabled"):
+            allowed.add("disable" if info["enabled"] else "enable")
+            if info.get("outdated"):
+                allowed.add("update")
+        if info.get("canRebind"):
+            allowed.add("rebind")
+        if state in ("enabled", "disabled", "incomplete"):
+            allowed.add("uninstall")
+        for key, button in self.plugin_buttons.items():
+            button.state(["!disabled" if offline and key in allowed else "disabled"])
+        self.install_button.state(["!disabled" if offline and state in ("enabled", "disabled", "incomplete", "missing") else "disabled"])
+        if action != "status" and info.get("mode") in ("link", "file"):
+            self.install_modes.current(int(info["mode"] == "file"))
+        if action != "status":
+            self.invalidate()
 
     def browse_node(self):
         path = filedialog.askopenfilename(parent=self, filetypes=[("Node.js", "node.exe")])

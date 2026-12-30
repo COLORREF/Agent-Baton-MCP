@@ -111,15 +111,50 @@ def desktop_plugin_mode():
     return "link"
 
 
-def desktop_plugin(runtime, action, mode="link"):
+def desktop_plugin(runtime, action, mode="link", source=None):
     args = [runtime, str(ROOT / "src/desktop-plugin.mjs"), action]
     if action == "install":
         args.append(mode)
+    if action == "rebind":
+        if not source:
+            raise ValueError("请先检查并确认旧链接来源。")
+        args.append(source)
     result = sp.run(args, cwd=ROOT,
                     creationflags=HIDDEN, capture_output=True, timeout=20)
     if result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace").strip())
     return result.stdout.decode("utf-8").strip()
+
+
+def manage_plugin(runtime, action, mode="link", source=None):
+    message = "" if action == "status" else desktop_plugin(runtime, action, mode, source)
+    report = json.loads(desktop_plugin(runtime, "report"))
+    plugin = report["plugin"]
+    if plugin.get("state") in ("enabled", "disabled"):
+        state = "已启用" if plugin.get("enabled") else "已停用"
+        label = f"已安装（{plugin['mode']}） · v{plugin.get('version', '?')} · {state}"
+        if plugin.get("outdated"):
+            label += " · 副本与本地版本不同"
+    else:
+        label = {"missing": "未安装", "incomplete": "安装不完整，可重新安装",
+                 "conflict": "来源冲突或文件已修改，请手动核对", "no_profile": "请先初始化桌面版",
+                 "foreign": "链接指向其他目录" + (" · 已启用" if plugin.get("enabled") else " · 已停用")
+                 }.get(plugin.get("state"), "无法确定安装状态")
+    live = report["bridge"]
+    if live.get("error"):
+        connection = {"offline": "未连接", "timeout": "连接超时"}.get(live["error"], "握手失败，请检查桌面进程")
+    else:
+        connection = f"已连接 v{live.get('version', '?')} · 协议 {live.get('protocol', '?')}"
+        if live.get("protocol") != report["protocol"]:
+            connection += " · 协议不兼容"
+        elif live.get("version") != report["version"] or not plugin.get("enabled"):
+            connection += " · 请核对来源并重启 DSH"
+        elif live.get("passiveHistory"):
+            connection += " · 支持历史复核"
+    report["message"] = message or label
+    report["detail"] = (f"MCP v{report['version']} · 随附插件 v{report['bundled']} · 协议 {report['protocol']}    {label}\n"
+                        f"连接  {connection}\n来源  {plugin.get('source') or '—'}")
+    return report
 
 
 def query_dsh(runtime, entry, node_path, backend="acp", auto="true"):

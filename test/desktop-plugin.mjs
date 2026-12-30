@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import {pathToFileURL,fileURLToPath} from 'node:url'
 import {createRequire} from 'node:module'
+import {createHash} from 'node:crypto'
 
 const name='@local/agent-baton-dsh'
 const original={name:'test-profile',dependencies:{keep:'1.0.0'},
@@ -127,6 +128,63 @@ test('install refuses unknown sources, modified copies, invalid modes and concur
   fs.appendFileSync(path.join(target,'index.mjs'),'\n// user edit')
   assert.throws(()=>manage('uninstall'),/未覆盖/)
   assert.match(fs.readFileSync(path.join(target,'index.mjs'),'utf8'),/user edit/)
+})
+
+test('toggling registration preserves files, updating a legacy copy preserves disabled state',async t=>{
+  const {read,backup,target,snapshot,manage,pluginStatus}=await fixture(t)
+  assert.throws(()=>manage('enable'),/安装/)
+  manage('install','file')
+  const ino=fs.statSync(target,{bigint:true}).ino
+  manage('disable')
+  assert.equal(pluginStatus().state,'disabled')
+  assert.equal(fs.statSync(target,{bigint:true}).ino,ino)
+  manage('disable')
+  assert.equal(fs.readdirSync(backup).length,2)
+  for(const dir of [target,snapshot]){
+    const hash=createHash('sha256')
+    fs.unlinkSync(path.join(dir,'receipt.mjs'))
+    for(const name of ['package.json','cordis.patch.yml','index.mjs','wire.mjs','icon.svg',
+      'locale/en.json','locale/zh.json','docs/DETAIL.md','docs/DETAIL.zh.md']){
+      const b=fs.readFileSync(path.join(dir,name))
+      hash.update(name+'\0'+b.length+'\0').update(b)
+    }
+    fs.writeFileSync(path.join(dir,'.agent-baton-copy'),hash.digest('hex'))
+  }
+  assert.equal(pluginStatus().outdated,true)
+  assert.equal(manage('update'),false)
+  assert.equal(pluginStatus().outdated,false)
+  assert.equal(pluginStatus().state,'disabled')
+  assert.equal(manage('enable'),true)
+  assert.equal(read().dependencies.keep,'1.0.0')
+  assert.equal(fs.readdirSync(backup).length,4)
+})
+
+test('rebind only replaces the confirmed matching junction, including after relocation',async t=>{
+  const {read,write,source,target,manage,pluginStatus}=await fixture(t)
+  const other=path.join(path.dirname(path.dirname(path.dirname(source))),'other','plugins','agent-baton-dsh')
+  fs.mkdirSync(other,{recursive:true})
+  fs.writeFileSync(path.join(other,'external.txt'),'keep')
+  const doc=read()
+  doc.dependencies[name]='link:'+other
+  write(doc)
+  fs.mkdirSync(path.dirname(target),{recursive:true})
+  fs.symlinkSync(source,target,'junction')
+  assert.equal(pluginStatus().canRebind,false)
+  assert.throws(()=>manage('rebind','link',other),/未覆盖/)
+  fs.unlinkSync(target)
+  fs.symlinkSync(other,target,'junction')
+  assert.equal(pluginStatus().canRebind,true)
+  assert.throws(()=>manage('install','link'),/未覆盖/)
+  assert.throws(()=>manage('rebind','link',source),/未覆盖/)
+  assert.deepEqual(read(),doc)
+  fs.renameSync(other,other+'-moved')
+  assert.equal(pluginStatus().canRebind,true)
+  assert.equal(manage('rebind','link',other),false)
+  assert.equal(pluginStatus().state,'disabled')
+  assert.equal(fs.realpathSync.native(target),fs.realpathSync.native(source))
+  assert.equal(fs.readFileSync(path.join(other+'-moved','external.txt'),'utf8'),'keep')
+  assert.equal(manage('enable'),true)
+  assert.throws(()=>manage('update'),/link/)
 })
 
 test('failed manifest commit restores the previous package, source and registration',async t=>{
