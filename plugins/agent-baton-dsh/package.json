@@ -1,6 +1,6 @@
 {
   "name": "@local/agent-baton-dsh",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "private": true,
   "type": "module",
   "description": "Delegate tasks from Codex to DeepSeek Harness Desktop through Agent Baton MCP.",
