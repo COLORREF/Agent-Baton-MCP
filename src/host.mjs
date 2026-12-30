@@ -54,6 +54,9 @@ function update(run,state,fields={}){
     }
   },()=>{})
   Object.assign(run,fields,{state,updated:new Date().toISOString()})
+  if(run.started&&!['running','needs_input'].includes(state)){
+    run.duration_ms=Math.max(0,Date.parse(run.updated)-Date.parse(run.started))
+  }else delete run.duration_ms
   save()
   events.emit('change')
 }
@@ -217,7 +220,9 @@ async function execute(run,conn,message,app,shouldOpen){
 }
 async function dispatch(name,a,signal,requestId){
   switch(name){
-    case 'status':return status()
+    case 'status':return a.tasks?{...status(),tasks:[...active].map(([run_id,t])=>({
+      run_id,tools:t.tools??get(run_id).tools_started??0
+    }))}:status()
     case 'recover':{
       const targets=[...runs.values()].filter(canRecover).slice(-10)
       await Promise.all(targets.map(recheck))
@@ -275,7 +280,7 @@ async function dispatch(name,a,signal,requestId){
         }
         const run_id=requestId??randomUUID()
         if(!/^[a-f0-9-]{36}$/.test(run_id)||runs.has(run_id))throw Error('无效或重复的请求编号，请先核对任务历史。')
-        const run={harness,backend,skipped,effort,context_window,preferences,run_id,session_id:conn.sessionId,model:conn.current,cwd,
+        const run={harness,backend,skipped,effort,context_window,preferences,run_id,session_id:conn.sessionId,model:conn.current,cwd,started:new Date().toISOString(),
           ...(harness==='codebuddy'?app.webInfo():{})}
         runs.set(run.run_id,run)
         update(run,'running')

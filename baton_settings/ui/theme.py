@@ -56,7 +56,7 @@ def apply_theme(root):
     s.configure("Treeview.Heading", font=(FONT, 10, "bold"), padding=6, background=PAPER, foreground=MUTED)
     s.map("Treeview", background=[("selected", "#e1edff")], foreground=[("selected", "#123d80")])
     for name, bg, fg in [("Nav.TButton", PAPER, INK), ("Active.TButton", "#dceaff", BLUE)]:
-        s.configure(name, padding=(12, 10), anchor="w", font=(FONT, 11, "bold"), background=bg, foreground=fg)
+        s.configure(name, padding=(12, 6), anchor="w", font=(FONT, 11, "bold"), background=bg, foreground=fg)
     s.configure("Warning.Hint.TLabel", foreground="#995000")
     s.configure("Shell.TFrame", background=PAPER)
     s.configure("Title.TLabel", background=PAPER, font=(FONT, 21, "bold"))

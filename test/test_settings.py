@@ -48,6 +48,38 @@ class SettingsLayout(unittest.TestCase):
         stack.callback(self.app.destroy)
         self.app.update()
 
+    def test_task_filters_offline_and_confirm_cancel(self):
+        app = self.app
+        page = app.tasks
+        row = dict(harness="dsh", model="flash", active=True, state="running", phase="awaiting_approval",
+                   run_id="r1", session_id="session", cwd="Project A")
+        page.data = dict(host="abc", online=True, supported=True, current=True, rows=[
+            dict(row, run_id="r2", cwd="other", active=False),
+            dict(row, run_id="r3", state="turn_ended", active=False, summary="done", duration_ms=4100),
+            row])
+        page.render()
+        self.assertEqual(page.current()["run_id"], "r1")
+        self.assertEqual(page.table.set("r1", "状态"), "待审批")
+        self.assertEqual(page.table.set("r2", "状态"), "待核对")
+        self.assertEqual(page.table.set("r3", "耗时"), "00:00:04")
+        with patch("tkinter.messagebox.askyesno", return_value=False) as confirm, patch.object(app, "run") as run:
+            page.stop.invoke()
+            run.assert_not_called()
+            confirm.return_value = True
+            page.stop.invoke()
+            with patch("baton_settings.services.tasks.request") as request:
+                run.call_args.args[1]()
+                request.assert_called_once_with("cancel", "abc", "r1")
+        page.search.set("OTHER")
+        self.assertEqual(list(page.rows), ["r2"])
+        self.assertTrue(page.stop.instate(["disabled"]))
+        page.search.set("")
+        page.status.set("待验收")
+        self.assertIn("done", page.detail.get("1.0", "end"))
+        page.assistant.set("codebuddy")
+        self.assertFalse(page.rows)
+        self.assertFalse(app.has_changes())
+
     def test_initial_map_and_navigation_without_resize(self):
         app = self.app
         self.assertTrue(app.active.winfo_viewable())

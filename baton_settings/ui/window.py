@@ -59,7 +59,7 @@ class SettingsWindow(tk.Tk):
                              style="Dirty.Shell.Hint.TLabel" if changed else "Shell.Hint.TLabel")
 
     def group(self, name, pages):
-        ttk.Label(self.sidebar, text=name, style="Shell.Hint.TLabel").pack(anchor="w", padx=10, pady=(16, 5))
+        ttk.Label(self.sidebar, text=name, style="Shell.Hint.TLabel").pack(anchor="w", padx=10, pady=(8, 3))
         for title, page in pages:
             button = ttk.Button(self.sidebar, text=title, style="Nav.TButton", command=lambda p=page: self.show(p))
             button.pack(fill="x", pady=2)
@@ -67,6 +67,8 @@ class SettingsWindow(tk.Tk):
 
     def show(self, page):
         if self.active:
+            if hasattr(self.active, "on_hide"):
+                self.active.on_hide()
             self.active.pack_forget()
             self.nav[self.active].configure(style="Nav.TButton")
         self.active = page
@@ -111,7 +113,7 @@ class SettingsWindow(tk.Tk):
         self.canvas.configure(scrollregion=(0, 0, width, height))
 
     def scroll(self, event):
-        if not isinstance(event.widget, (ttk.Treeview, ttk.Combobox, ttk.Spinbox)):
+        if not isinstance(event.widget, (ttk.Treeview, ttk.Combobox, ttk.Spinbox, tk.Text)):
             self.canvas.yview_scroll(-int(event.delta / 120), "units")
 
     def build_footer(self, save, reload):

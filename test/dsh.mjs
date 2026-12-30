@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 
 test('DSH ACP models, effort, concurrent send/wait, approval, cancellation and resume',async t=>{
@@ -45,6 +46,9 @@ for await(const line of createInterface({input:process.stdin})){
 }
 `)
   const {call}=await import('../src/client.mjs')
+  const tasks=(...args)=>JSON.parse(execFileSync(process.execPath,['src/tasks.mjs',...args],{stdio:'pipe'}))
+  assert.deepEqual(tasks('list').rows,[])
+  assert.ok(!fs.existsSync(path.join(cwd,'data')))
   const wait=r=>call('wait',{run_ids:[r.run_id],timeout_ms:3000})
   t.after(async()=>{
     for(const r of await call('history'))if(['running','needs_input'].includes(r.state)){
@@ -63,7 +67,12 @@ for await(const line of createInterface({input:process.stdin})){
   assert.equal(b.model,'pro')
   assert.equal(b.effort,'high')
   assert.equal((await wait(b)).summary,'hello')
-  await call('cancel',{run_id:a.run_id})
+  const snapshot=tasks('list')
+  assert.ok(snapshot.rows.find(r=>r.run_id===a.run_id).active)
+  assert.ok(snapshot.rows.find(r=>r.run_id===b.run_id).duration_ms>=0)
+  assert.throws(()=>tasks('cancel','wrong-host',a.run_id))
+  assert.throws(()=>tasks('cancel',snapshot.host,b.run_id))
+  assert.equal(tasks('cancel',snapshot.host,a.run_id).state,'cancel_requested')
   assert.equal((await wait(a)).state,'cancelled')
   const c=await call('send',{cwd,session_id:'old',message:'ask'})
   assert.equal((await wait(c)).approval_ui,'console')
