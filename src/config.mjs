@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import {fileURLToPath} from 'node:url'
 
 export const root=fileURLToPath(new URL('../',import.meta.url))
-export const version='0.9.5'
+export const version='0.9.6'
 const file=path.resolve(process.env.BATON_CONFIG||path.join(root,'package.json'))
 function readSettings(){
   const raw=fs.existsSync(file)?fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''):'{}'
