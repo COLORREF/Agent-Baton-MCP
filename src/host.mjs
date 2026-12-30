@@ -6,10 +6,10 @@ import {createInterface} from 'node:readline'
 import {randomUUID} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {DeepSeek} from './dsh.mjs'
-import {Desktop,followDesktop,cancelDesktop} from './dsh-desktop.mjs'
+import {Desktop,followDesktop,cancelDesktop,inspectDesktop} from './dsh-desktop.mjs'
 import {CodeBuddy} from './codebuddy.mjs'
 import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings,
-  needsCurrentSettings,loadHistory} from './config.mjs'
+  needsCurrentSettings,loadHistory,version} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
 import {askOnce} from './dialog.mjs'
 
@@ -20,6 +20,18 @@ const projects=new Map(),runs=new Map(),active=new Map(),busy=new Set()
 const events=new EventEmitter()
 events.setMaxListeners(0)
 const journal=path.join(dir,'runs.json')
+const rechecks=new Map()
+function canRecover(run){
+  return run.backend==='desktop'&&run.state==='interrupted'&&run.reason!=='desktop_interrupted'
+}
+function status(){
+  let current=true
+  try{checkSettings()}catch{current=false}
+  const list=[...runs.values()]
+  return {running:true,node:process.version,executable:process.execPath,current,version,
+    active:active.size,approvals:list.filter(r=>r.state==='needs_input'||r.phase==='awaiting_approval').length,
+    reconnecting:list.filter(r=>r.phase==='reconnecting').length,recoverable:list.filter(canRecover).length}
+}
 function save(){
   fs.writeFileSync(journal+'.tmp',JSON.stringify([...runs.values()]),{mode:0o600})
   fs.renameSync(journal+'.tmp',journal)
@@ -86,6 +98,28 @@ function get(id){
   if(!run)throw Error('Unknown run_id')
   return run
 }
+// Never re-submit. An interrupted native turn can be reattached only after
+// the bridge proves that this request belongs to this exact session.
+async function recheck(run){
+  if(!canRecover(run))return
+  if(rechecks.has(run.run_id))return rechecks.get(run.run_id)
+  const lock=key(run.harness,run.session_id)
+  if(busy.has(lock))return
+  const job=(async()=>{
+    let result
+    try{result=await inspectDesktop(run)}catch{return}
+    if(!canRecover(run)||busy.has(lock))return
+    if(result?.state==='interrupted'&&result.reason==='desktop_interrupted'){
+      update(run,'interrupted',{...result,error:'桌面历史确认本轮已中断，未重新发送。'})
+      return
+    }
+    if(!['running','turn_ended','cancelled','incomplete'].includes(result?.state))return
+    update(run,result.state,{reason:undefined,error:undefined,phase:undefined,...result,recovered:true})
+    if(result.state==='running')void executeDesktop(run)
+  })()
+  rechecks.set(run.run_id,job)
+  try{await job}finally{rechecks.delete(run.run_id)}
+}
 function wait(ids,ms,signal,progress){
   if(!Array.isArray(ids)||!ids.length||ids.length>100)throw Error('Invalid run_ids')
   const list=ids.map(get)
@@ -97,18 +131,24 @@ function wait(ids,ms,signal,progress){
       resolve(value)
     }
     const abort=()=>finish({state:'detached'})
+    const checking=new Set(list.filter(canRecover))
     const inspect=()=>{
-      const run=list.find(r=>r.state!=='running'&&!waitingForDialog(r))
+      const run=list.find(r=>!checking.has(r)&&r.state!=='running'&&!waitingForDialog(r))
       if(run)finish(run)
     }
     const timer=setTimeout(()=>finish({state:'wait_timeout',run_ids:ids,
-      progress:progress?list.map(r=>({run_id:r.run_id,phase:r.approval_ui==='dialog'?'awaiting_dialog':r.phase||'running',
+      progress:progress?list.map(r=>({run_id:r.run_id,phase:checking.has(r)?'rechecking':r.approval_ui==='dialog'?'awaiting_dialog':r.phase||'running',
         tools_started:active.get(r.run_id)?.tools||r.tools_started||0,
         pending_count:r.pending_count||(['awaiting_approval','awaiting_user'].includes(r.phase)?1:0)})):undefined
     }),Math.min(3600000,Math.max(1,Number(ms)||240000)))
     signal.addEventListener('abort',abort,{once:true})
     events.on('change',inspect)
-    signal.aborted?abort():inspect()
+    if(signal.aborted)return abort()
+    for(const run of checking){
+      const done=()=>{checking.delete(run);inspect()}
+      void recheck(run).then(done,done)
+    }
+    inspect()
   })
 }
 async function executeDesktop(run,message){
@@ -123,7 +163,7 @@ async function executeDesktop(run,message){
       admitted.resolve()
     })
     update(run,result.state,{...result,phase:undefined})
-  }catch(e){update(run,'interrupted',{phase:undefined,error:e.message})}
+  }catch(e){update(run,'interrupted',{phase:undefined,reason:'desktop_unconfirmed',error:e.message})}
   finally{
     admitted.resolve()
     active.delete(run.run_id)
@@ -167,11 +207,22 @@ async function execute(run,conn,message,app,shouldOpen){
     const reason=result?.stopReason
     update(run,reason==='cancelled'?'cancelled':reason==='end_turn'?'turn_ended':'incomplete',
       {reason,summary:text,failed_tools:failed.size,reported_diffs:[...files].slice(0,60)})
-  }catch(e){update(run,'interrupted',{error:e.message})}
+  }catch(e){
+    const lost=['EPIPE','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(e.code??e.cause?.code)||
+      /断开|stream ended|terminated|fetch failed/i.test(e.message)
+    update(run,'interrupted',{reason:lost?'connection_lost':'adapter_interrupted',error:e.message,
+      next:'未确认执行结果。请先核对助手原会话和实际文件，勿自动重发。'})
+  }
   finally{task.dialog?.abort();active.delete(run.run_id);busy.delete(key(run.harness,sessionId))}
 }
-async function dispatch(name,a,signal){
+async function dispatch(name,a,signal,requestId){
   switch(name){
+    case 'status':return status()
+    case 'recover':{
+      const targets=[...runs.values()].filter(canRecover).slice(-10)
+      await Promise.all(targets.map(recheck))
+      return {checked:targets.length,recovered:targets.filter(r=>r.recovered&&!canRecover(r)).length,active:active.size}
+    }
     case 'models':
     case 'send':{
       checkSettings()
@@ -222,7 +273,9 @@ async function dispatch(name,a,signal){
           signal.throwIfAborted()
           checkSettings()
         }
-        const run={harness,backend,skipped,effort,context_window,preferences,run_id:randomUUID(),session_id:conn.sessionId,model:conn.current,cwd,
+        const run_id=requestId??randomUUID()
+        if(!/^[a-f0-9-]{36}$/.test(run_id)||runs.has(run_id))throw Error('无效或重复的请求编号，请先核对任务历史。')
+        const run={harness,backend,skipped,effort,context_window,preferences,run_id,session_id:conn.sessionId,model:conn.current,cwd,
           ...(harness==='codebuddy'?app.webInfo():{})}
         runs.set(run.run_id,run)
         update(run,'running')
@@ -243,8 +296,8 @@ async function dispatch(name,a,signal){
           throw Error('原生会话查询需要 DSH 桌面模式、harness=dsh 和绝对项目目录。')
         return (await project(cwd,'dsh')).sessions()
       }
-      return [...runs.values()].filter(x=>(!cwd||x.cwd===cwd)&&(!a.harness||x.harness===a.harness))
-        .slice(-20).reverse().map(({summary,...x})=>waitingForDialog(x)
+      const matching=[...runs.values()].reverse().filter(x=>(!cwd||x.cwd===cwd)&&(!a.harness||x.harness===a.harness))
+      return matching.filter((x,i)=>i<20||active.has(x.run_id)).map(({summary,...x})=>waitingForDialog(x)
           ?{...x,state:'awaiting_dialog',action:'本机弹窗由用户处理。保持 baton_wait，勿结束对话。'}:x)
     }
     case 'open':{
@@ -301,7 +354,7 @@ function waitingForDialog(run){
 }
 let last=Date.now(),calls=0,closing=false
 function retire(){
-  if(active.size||busy.size||calls>1)throw Error('Still running')
+  if(active.size||busy.size||rechecks.size||calls>1)throw Error('Still running')
   closing=true
   setTimeout(close,100)
 }
@@ -330,15 +383,17 @@ const server=net.createServer(socket=>{
     lines.once('line',async line=>{
       socket.setTimeout(0)
       calls++
+      let probe=false
       try{
         const {body,mac}=JSON.parse(line)
         if(sign('client:'+client+challenge+body)!==mac)return socket.destroy()
-        const {name,args}=JSON.parse(body)
+        const {name,args,requestId}=JSON.parse(body)
+        probe=name==='status'
         if(restartBeforeDispatch(name,args))return socket.end(JSON.stringify({restarting:true})+'\n')
-        const data=await dispatch(name,args,ctrl.signal)
+        const data=await dispatch(name,args,ctrl.signal,requestId)
         socket.end(JSON.stringify({data})+'\n')
       }catch(e){socket.end(JSON.stringify({error:e.message})+'\n')}
-      finally{calls--;last=Date.now()}
+      finally{calls--;if(!probe)last=Date.now()}
     })
   })
 })
@@ -361,7 +416,9 @@ server.listen(pipe,()=>{
         continue
       }
       if(r.state==='needs_input')markPending(r.run_id,false)
-      if(['running','needs_input'].includes(r.state))Object.assign(r,{state:'interrupted',action:undefined,pending_count:undefined,approval_ui:undefined})
+      if(['running','needs_input'].includes(r.state))Object.assign(r,{state:'interrupted',reason:'host_restarted',
+        error:'原 ACP 进程已断开，未重新发送。请核对原会话与实际文件后再决定是否续聊。',
+        action:undefined,pending_count:undefined,approval_ui:undefined})
       r.harness??='codebuddy'
       runs.set(r.run_id,r)
     }

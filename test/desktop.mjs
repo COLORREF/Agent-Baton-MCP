@@ -60,6 +60,29 @@ test('approval events only change progress and never decide a request',()=>{
   assert.equal(state(events).phase,'running')
 })
 
+test('cold desktop receipts are scoped to the workspace, header and exact request without resolving agents',async()=>{
+  const cwd=process.cwd(),args={cwd,session_id:'s',run_id,offset}
+  const session={id:'s',cwd}
+  let events=[...start,answer('original'),end('completed'),answer('unrelated')]
+  const handle=bridge({on(){},agents:new Map(),workspaceRegistry:{
+    resolveByPath:async()=>({sessionIds:['s']}),archivedSessionIds:[]},
+    sessionController:{resolveAgent:()=>assert.fail('must not reactivate'),cancel:()=>assert.fail('must not cancel')},
+    sessionQuery:{readSession:async()=>({session,events})}})
+  assert.equal((await handle('wait',args)).summary,'original')
+  assert.equal((await handle('inspect',args)).receipt_source,'desktop_history')
+  await assert.rejects(handle('cancel',args),/未运行/)
+  assert.equal((await handle('inspect',{...args,run_id:crypto.randomUUID()})).reason,'request_not_found')
+  events=[...start,answer('partial'),end('interrupted')]
+  assert.equal((await handle('wait',args)).state,'interrupted')
+  events=[start[0],end('completed')]
+  assert.equal((await handle('wait',args)).reason,'missing_turn_end')
+  session.id='wrong'
+  await assert.rejects(handle('inspect',args),/不匹配/)
+  session.id='s'
+  session.cwd=path.dirname(cwd)
+  await assert.rejects(handle('wait',args),/不匹配/)
+})
+
 test('Desktop rejects overlapping sessions, wrong scopes and cancelling after user intervention',async()=>{
   const events=[...start,row('agent/inbox/spliced',{inserted:[user('manual')]})]
   const active=agent(events)

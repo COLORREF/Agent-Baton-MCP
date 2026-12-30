@@ -8,6 +8,7 @@ const usage=`Agent Baton | run from the target project, no Codex registration re
   baton.cmd wait --run-id ID [--run-id ID ...] [--timeout-ms 240000]
   baton.cmd models [--details] [--harness NAME] [--cwd DIR] [--session-id ID]
   baton.cmd history [--harness NAME] [--cwd DIR] [--native-sessions]
+  baton.cmd recover             (reattach existing work only, never resend)
   baton.cmd open --run-id ID    (CodeBuddy only)
   baton.cmd cancel --run-id ID  (explicit cancellation only)
 run/send accept --effort highest|high|max|... and --context-window highest|1M|200K|...
@@ -21,7 +22,7 @@ const session=[...common,'session-id']
 const send=[...session,'model','message','stdin','effort','context-window']
 const commands={
   run:[...send,'timeout-ms'],send,models:[...session,'details'],history:[...common,'native-sessions'],
-  wait:['run-id','timeout-ms'],open:['run-id'],cancel:['run-id']
+  wait:['run-id','timeout-ms'],open:['run-id'],cancel:['run-id'],recover:[]
 }
 const print=value=>console.log(JSON.stringify(value))
 async function main([cmd,...args]){

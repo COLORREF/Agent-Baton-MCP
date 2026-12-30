@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import {createInterface} from 'node:readline'
-import {cfg as defaultConfig,entry,nonce,cliNode} from './config.mjs'
+import {cfg as defaultConfig,entry,nonce,cliNode,version} from './config.mjs'
 
 const host='127.0.0.1'
 export const login='未登录 CodeBuddy。请打开 AgentBaton.pyw 或 login.cmd，点击登录，在浏览器完成官方授权后重试。https://www.codebuddy.cn/docs/cli/quickstart'
@@ -125,7 +125,7 @@ export class CodeBuddy {
       }
       throw Error('ACP stream ended without a result')
     }
-    await rpc('initialize',{protocolVersion:1,clientInfo:{name:'agent-baton',version:'0.9.3'},clientCapabilities:{}})
+    await rpc('initialize',{protocolVersion:1,clientInfo:{name:'agent-baton',version},clientCapabilities:{}})
     return {rpc,control}
   }
   async session(sessionId){

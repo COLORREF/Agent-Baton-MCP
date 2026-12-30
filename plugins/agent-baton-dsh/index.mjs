@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto'
 import {serve,protocol} from './wire.mjs'
 
 export const name='agent-baton-dsh'
-export const inject=['workspaceRegistry','sessionController','agents','modelController','llm']
+export const inject=['workspaceRegistry','sessionController','agents','modelController','llm','sessionQuery']
+const {version}=JSON.parse(fs.readFileSync(new URL('./package.json',import.meta.url),'utf8'))
 const modelId=({provider,model})=>encodeURIComponent(provider)+'/'+model
 function fail(publicMessage){throw Object.assign(Error(publicMessage),{publicMessage})}
 const directory=cwd=>{
@@ -56,7 +57,7 @@ export function inspect(agent,{run_id,offset}){
         if(data.message?.isError)failed++
       }
     }
-    if(seen&&type==='turn/end'&&(!started||data.turn===ownedTurn)){
+    if(started&&type==='turn/end'&&data.turn===ownedTurn){
       end=data.reason?.kind
       break
     }
@@ -64,6 +65,7 @@ export function inspect(agent,{run_id,offset}){
   const fields={summary:text,failed_tools:failed,tools_started:tools,reported_diffs:[],
     ...(other?{user_intervened:true}:{})}
   if(!seen)return {state:'interrupted',reason:'request_not_found'}
+  if(end==='interrupted')return {...fields,state:'interrupted',reason:'desktop_interrupted'}
   if(end==='aborted')return {...fields,state:'cancelled',reason:'cancelled'}
   if(end==='completed'&&started)return {...fields,state:'turn_ended',reason:'end_turn'}
   if(end)return {...fields,state:'incomplete',reason:end}
@@ -108,10 +110,23 @@ export function bridge(ctx){
       if(result?.error)fail('无法恢复此桌面会话')
     }
     const agent=ctx.agents.get(id)
-    if(!agent)fail('桌面会话已停止，无法确认执行结果。请检查桌面历史，勿自动重发。')
-    const header=agent.session.header
-    if(header.origin==='subagent'||directory(header.cwd)!==cwd)fail('会话目录不匹配或属于子 Agent')
+    if(!agent&&liveOnly)return
+    if(!agent)fail('无法恢复此桌面会话')
+    verifyHeader(agent.session.header,cwd,id)
     return agent
+  }
+  function verifyHeader(header,cwd,id){
+    if(header.id!==id||header.origin==='subagent'||directory(header.cwd)!==cwd)
+      fail('会话目录不匹配或属于子 Agent')
+  }
+  // A passive read never resolves an Agent, starts a turn or resumes a queue.
+  async function stored(cwd,id,a){
+    if(!ctx.sessionQuery?.readSession)fail('当前桌面版本无法只读核对历史。')
+    const {session,events}=await ctx.sessionQuery.readSession(id)
+    verifyHeader(session,cwd,id)
+    if(!Array.isArray(events)||a.offset>events.length)fail('无效的会话事件位置')
+    const result=inspect({status:'idle',session:{snapshotEvents:n=>events.slice(n)}},a)
+    return {...result,receipt_source:'desktop_history'}
   }
   async function catalog(agent){
     const result=await ctx.modelController.catalog()
@@ -125,7 +140,7 @@ export function bridge(ctx){
       unavailable:(result.failures||[]).map(x=>x.id)}
   }
   return async(method,a,signal)=>{
-    if(method==='ping')return {protocol,instance}
+    if(method==='ping')return {protocol,instance,version,passiveHistory:!!ctx.sessionQuery?.readSession}
     const cwd=directory(a.cwd),id=a.session_id
     if(method==='models')return catalog(id?await resolve(cwd,id):null)
     if(method==='sessions'){
@@ -143,8 +158,13 @@ export function bridge(ctx){
       const {sessionId}=await controller.create({workspaceId:ws.id})
       return {session_id:sessionId}
     }
-    if(!['send','wait','cancel'].includes(method)||!/^[-a-f0-9]{36}$/.test(a.run_id))fail('无效的桌面任务')
+    if(!['send','wait','cancel','inspect'].includes(method)||!/^[-a-f0-9]{36}$/.test(a.run_id))fail('无效的桌面任务')
     const agent=await resolve(cwd,id,true)
+    if(!agent){
+      if(method!=='wait'&&method!=='inspect')fail('桌面会话未运行，无法发送或取消。请核对原会话。')
+      if(!Number.isSafeInteger(a.offset)||a.offset<0)fail('无效的会话事件位置')
+      return stored(cwd,id,a)
+    }
     if(method==='send'){
       if(claims.has(id)||pending(agent))fail('Session busy')
       claims.add(id)
@@ -175,7 +195,7 @@ export function bridge(ctx){
     }
     if(!Number.isSafeInteger(a.offset)||a.offset<0||a.offset>agent.session.seq)fail('无效的会话事件位置')
     const result=inspect(agent,a)
-    if(result.state!=='running')return result
+    if(result.state!=='running'||method==='inspect')return result
     if(method==='cancel'){
       if(result.user_intervened)fail('会话已有其他输入，请在桌面版确认并手动停止')
       await controller.cancel({sessionId:id})

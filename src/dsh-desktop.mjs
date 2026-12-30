@@ -96,6 +96,9 @@ function identity(run){
 export function cancelDesktop(run){
   return request('cancel',identity(run))
 }
+export function inspectDesktop(run){
+  return request('inspect',identity(run),4000)
+}
 
 // Never retry send or launch the app while observing a previous submission.
 // A lost admission reply is recovered using the original request ID.
