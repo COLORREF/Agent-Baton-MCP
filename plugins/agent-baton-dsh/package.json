@@ -17,6 +17,7 @@
   "files": [
     "index.mjs",
     "wire.mjs",
+    "receipt.mjs",
     "cordis.patch.yml",
     "icon.svg",
     "locale/*.json",
