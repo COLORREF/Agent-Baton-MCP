@@ -11,6 +11,20 @@ from baton_settings.services import diagnostics as diag
 
 
 class Diagnostics(unittest.TestCase):
+    def test_acp_auto_reports_detected_launcher_without_pinning_it(self):
+        settings = {"dsh": {"enabled": True, "entry": ""}}
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = Path(tmp) / "dsh.cmd"
+            cmd.touch()
+            with patch.object(diag.dsh, "desktop_path", return_value=str(cmd)):
+                result = list(diag.adapters(settings, False))[-1]
+                self.assertEqual(result.state, "正常")
+                self.assertIn(str(cmd), result.local)
+                self.assertNotIn(str(cmd), diag.report([result]))
+            with patch.object(diag.dsh, "desktop_path", return_value=""):
+                self.assertEqual(list(diag.adapters(settings, False))[-1].state, "异常")
+        self.assertEqual(settings, {"dsh": {"enabled": True, "entry": ""}})
+
     def test_no_paths_credentials_or_arbitrary_messages_in_report(self):
         secret = "secret-private-data"
         data = {"protocol": 1, "host": {"running": True, "current": False,

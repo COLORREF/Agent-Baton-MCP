@@ -172,6 +172,10 @@ def adapters(settings, online):
     native = mode == dsh.Launcher.DESKTOP
     cfg = ds.get("desktop", {}) if native else ds
     path = (cfg.get("exe") or dsh.desktop_path(True)) if native else cfg.get("entry", "")
+    # AUTO returns an empty entry for persistence. Validate and display the
+    # actual launcher without pinning its path in the user's configuration.
+    if mode == dsh.Launcher.AUTO:
+        path, mode = dsh.desktop_path(), dsh.Launcher.CMD
     try:
         entry, override, _, _ = dsh.launch_options(mode, path, ds.get("nodePath", ""), False, True)
         text = "桌面版" if native else "ACP · " + ("专用 Node.js" if override else "公共 Node.js" if entry.lower().endswith("js") else "独立启动器")
