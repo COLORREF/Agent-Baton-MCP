@@ -93,43 +93,50 @@ class CodeBuddyPage(ttk.Frame):
         ttk.Entry(self, textvariable=self.entry).grid(row=2, column=1, sticky="ew", pady=(17, 4))
         ttk.Button(self, text="浏览…", command=self.browse).grid(row=2, column=2, padx=(12, 0), sticky="e")
         label(self, "选择官方完整版的 bin/codebuddy 文件。请只使用可信来源。", True).grid(row=3, column=1, columnspan=2, sticky="ew")
-        label(self, "默认模型").grid(row=4, column=0, sticky="w")
+        self.node_path = tk.StringVar(self)
+        label(self, "专用 Node.js").grid(row=4, column=0, sticky="w", padx=(0, 18))
+        ttk.Entry(self, textvariable=self.node_path).grid(row=4, column=1, sticky="ew", pady=(12, 4))
+        ttk.Button(self, text="浏览…", command=self.browse_node).grid(row=4, column=2, sticky="e")
+        label(self, "留空沿用公共版本。仅影响 CodeBuddy 的账号、模型查询和委派。", True).grid(
+            row=5, column=1, columnspan=2, sticky="ew")
+        label(self, "默认模型").grid(row=6, column=0, sticky="w")
         self.models = ttk.Combobox(self, textvariable=self.model)
-        self.models.grid(row=4, column=1, sticky="ew", pady=(15, 4))
+        self.models.grid(row=6, column=1, sticky="ew", pady=(15, 4))
         self.refresh = ttk.Button(self, text="获取模型", command=self.fetch)
-        self.refresh.grid(row=4, column=2, sticky="e")
-        label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=5, column=1, columnspan=2, sticky="ew")
+        self.refresh.grid(row=6, column=2, sticky="e")
+        label(self, "留空沿用原生模型。查询时禁用会话持久化，不发送消息。", True).grid(row=7, column=1, columnspan=2, sticky="ew")
         self.options = ModelOptions(self)
         self.entry.trace_add("write", self.invalidate)
+        self.node_path.trace_add("write", self.invalidate)
         self.app.node_path.trace_add("write", self.invalidate)
-        label(self, "思考等级").grid(row=6, column=0, sticky="nw", pady=(16, 0))
-        self.options.grid(row=6, column=1, columnspan=2, sticky="ew", pady=8)
-        label(self, "启动选项").grid(row=7, column=0, sticky="w")
+        label(self, "思考等级").grid(row=8, column=0, sticky="nw", pady=(16, 0))
+        self.options.grid(row=8, column=1, columnspan=2, sticky="ew", pady=8)
+        label(self, "启动选项").grid(row=9, column=0, sticky="w")
         opts = ttk.Frame(self)
-        opts.grid(row=7, column=1, columnspan=2, sticky="ew")
+        opts.grid(row=9, column=1, columnspan=2, sticky="ew")
         ttk.Checkbutton(opts, text="自动打开网页", variable=self.web).pack(side="left")
         ttk.Checkbutton(opts, text="显示状态控制台（不显示密码）", variable=self.console).pack(side="left", padx=24)
-        label(self, "网页密码").grid(row=8, column=0, sticky="w")
+        label(self, "网页密码").grid(row=10, column=0, sticky="w")
         mode = ttk.Combobox(self, values=self.modes, textvariable=self.mode, state="readonly", width=16)
-        mode.grid(row=8, column=1, sticky="w", pady=(15, 8))
+        mode.grid(row=10, column=1, sticky="w", pady=(15, 8))
         mode.bind("<<ComboboxSelected>>", self.sync)
         self.create = ttk.Button(self, text="新建密码文件", command=self.new_password)
-        self.create.grid(row=8, column=2, sticky="e")
+        self.create.grid(row=10, column=2, sticky="e")
         self.ref = ttk.Entry(self, exportselection=False)
-        self.ref.grid(row=9, column=1, sticky="ew")
+        self.ref.grid(row=11, column=1, sticky="ew")
         self.pick = ttk.Button(self, text="选择文件…", command=self.password_file)
-        self.pick.grid(row=9, column=2, sticky="e")
+        self.pick.grid(row=11, column=2, sticky="e")
         self.hint = label(self, "", True)
-        self.hint.grid(row=10, column=1, columnspan=2, sticky="ew", pady=6)
+        self.hint.grid(row=12, column=1, columnspan=2, sticky="ew", pady=6)
 
-        label(self, "会话权限").grid(row=11, column=0, sticky="w")
+        label(self, "会话权限").grid(row=13, column=0, sticky="w")
         self.mode_id = tk.StringVar(self)
         self.permission = ttk.Combobox(self, state="readonly", textvariable=self.mode_id,
             values=[f"{title}（{key}）" for key, title in self.permissions.items()])
-        self.permission.grid(row=11, column=1, columnspan=2, sticky="ew", pady=8)
+        self.permission.grid(row=13, column=1, columnspan=2, sticky="ew", pady=8)
         self.dialogs = tk.BooleanVar(self)
         ttk.Checkbutton(self, variable=self.dialogs, text="需要确认时弹窗，关闭后使用 approve.cmd").grid(
-            row=12, column=1, columnspan=2, sticky="w")
+            row=14, column=1, columnspan=2, sticky="w")
 
     def invalidate(self, *_):
         self.account_text.configure(text="账号状态待刷新")
@@ -161,6 +168,11 @@ class CodeBuddyPage(ttk.Frame):
         if value:
             self.entry.set(codebuddy.entry_path(value))
 
+    def browse_node(self):
+        path = filedialog.askopenfilename(parent=self, filetypes=[("Node.js", "node.exe")])
+        if path:
+            self.node_path.set(path)
+
     def password_file(self):
         value = filedialog.askopenfilename(parent=self.app, title="选择本机私有密码文件")
         if value:
@@ -185,6 +197,8 @@ class CodeBuddyPage(ttk.Frame):
         entry = c.get("entry", "runtime/codebuddy/bin/codebuddy")
         if self.entry.get() != entry:
             self.entry.set(entry)
+        if self.node_path.get() != c.get("nodePath", ""):
+            self.node_path.set(c.get("nodePath", ""))
         self.model.set(c.get("defaultModel", ""))
         self.options.load(c)
         self.web.set(c.get("openWeb", True))
@@ -196,11 +210,11 @@ class CodeBuddyPage(ttk.Frame):
 
     def snapshot(self):
         return (self.enabled.get(), self.entry.get().strip(), self.model.get().strip(), self.web.get(), self.console.get(),
-                self.mode_id.get(), self.dialogs.get(), self.effort.get(), self.window.get(),
+                self.node_path.get().strip(), self.mode_id.get(), self.dialogs.get(), self.effort.get(), self.window.get(),
                 self.mode.get(), self.refs[self.mode.get()].get())
 
     def command(self):
-        return codebuddy.command(self.entry.get(), self.app.node_path.get())
+        return codebuddy.command(*self.launch_key())
 
     def apply(self, data):
         if self.enabled.get():
@@ -208,7 +222,7 @@ class CodeBuddyPage(ttk.Frame):
         cfg = data.setdefault(self.key, {})
         source = next(key for key, title in self.password_labels.items() if title == self.mode.get())
         passwords = codebuddy.password_fields(cfg, source, self.refs[self.mode.get()].get())
-        cfg.update(enabled=self.enabled.get(), entry=self.entry.get().strip(),
+        cfg.update(enabled=self.enabled.get(), entry=self.entry.get().strip(), nodePath=self.node_path.get().strip(),
                    defaultModel=self.model.get().strip(), openWeb=self.web.get(), showConsole=self.console.get(),
                    permissionMode=list(self.permissions)[self.permission.current()], approvalDialog=self.dialogs.get(),
                    defaultEffort=self.effort.get(), defaultContextWindow=codebuddy.context_window(self.window.get()),
@@ -269,7 +283,7 @@ class CodeBuddyPage(ttk.Frame):
             self.account("switch" if switch else "logout")
 
     def launch_key(self):
-        return self.entry.get().strip(), self.app.node_path.get().strip()
+        return self.entry.get().strip(), self.app.node_path.get().strip(), self.node_path.get().strip()
 
     def fetch(self):
         command = self.command()

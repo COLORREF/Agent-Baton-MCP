@@ -18,6 +18,7 @@ function readSettings(){
 }
 export const settings=readSettings()
 const snapshot=JSON.stringify(settings)
+export const needsCurrentSettings=(name,args)=>['send','models','open'].includes(name)||name==='history'&&args.native_sessions
 export function checkSettings(){
   let current
   try{current=JSON.stringify(readSettings())}catch{}
@@ -27,7 +28,6 @@ export const cfg=settings.codebuddy||{}
 export const entry=path.resolve(path.dirname(file),cfg.entry||'runtime/codebuddy/bin/codebuddy')
 export const idle=Math.max(1,Number(settings.idleMinutes)||90)*60000
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex')
-const tag=hash(os.homedir()+file+snapshot+process.execPath).slice(0,24)
 const home=path.join(path.dirname(file),'.agent-baton')
 function dataRoot(value){
   if(value===undefined||value==='')return home
@@ -37,12 +37,47 @@ function dataRoot(value){
   return path.resolve(value)
 }
 const base=dataRoot(settings.dataDir)
+// Scope the pipe and journal to the same user, configuration file and data root.
+// Runtime versions and settings revisions must never split a task namespace.
+const identity=p=>process.platform==='win32'?p.toLowerCase():p
+const tag=hash(JSON.stringify([os.homedir(),file,base].map(identity))).slice(0,24)
 function directory(base,id){
   if(!/^[a-f0-9]{24}$/.test(id))throw Error('Invalid host reference')
   const legacy=path.join(base,id)
   return base===home&&fs.existsSync(legacy)?legacy:path.join(base,'hosts',id)
 }
 export const dir=directory(base,tag)
+// v0.9.2 used an exact configuration snapshot and executable path. Never guess
+// ownership from an arbitrary directory in a potentially shared data root.
+function legacyJournals(){
+  const nodes=new Set([process.execPath,settings.nodePath,process.env.BATON_NODE,path.join(root,'runtime/node.exe')])
+  const files=new Set()
+  for(const exe of nodes){
+    if(typeof exe!=='string'||!path.isAbsolute(exe))continue
+    const id=hash(os.homedir()+file+snapshot+exe).slice(0,24)
+    if(id!==tag)files.add(path.join(directory(base,id),'runs.json'))
+  }
+  return files
+}
+export function loadHistory(journal){
+  const saved=fs.existsSync(journal)?JSON.parse(fs.readFileSync(journal,'utf8')):[]
+  const ids=new Set(saved.map(r=>r.run_id))
+  for(const source of legacyJournals()){
+    // A damaged old log should not prevent access to the current one.
+    if(!fs.existsSync(source))continue
+    let records
+    try{records=JSON.parse(fs.readFileSync(source,'utf8'))}catch{continue}
+    if(!Array.isArray(records))continue
+    for(const r of records){
+      // Never replay work or claim a live approval owned by another process.
+      if(typeof r?.run_id!=='string'||ids.has(r.run_id))continue
+      if(!['turn_ended','cancelled','incomplete','interrupted'].includes(r.state))continue
+      ids.add(r.run_id)
+      saved.push(r)
+    }
+  }
+  return saved.sort((a,b)=>String(a.updated??'').localeCompare(String(b.updated??'')))
+}
 // Only a host creates state. A status probe, a settings check or stop.cmd must be read-only.
 export function initHost(){
   fs.mkdirSync(dir,{recursive:true,mode:0o700})
@@ -78,6 +113,14 @@ export function approvalHost(id){
   return endpoint(saved.tag,dataRoot(saved.base))
 }
 export const nonce=()=>crypto.randomBytes(32).toString('hex')
+export function cliNode(value,assistant){
+  if(!value)return process.execPath
+  if(typeof value!=='string'||!path.isAbsolute(value)||
+      (process.platform==='win32'&&path.basename(value).toLowerCase()!=='node.exe')||
+      !fs.statSync(value,{throwIfNoEntry:false})?.isFile())
+    throw Error('请检查 '+assistant+' 专用 Node.js 路径，或留空沿用公共版本。')
+  return value
+}
 export function check(){
   if(!cfg.enabled)throw Error('CodeBuddy 未启用。请在 AgentBaton.pyw 中启用并保存，重启 MCP。')
   if(!fs.existsSync(entry))throw Error('请在 AgentBaton.pyw 中指定 CodeBuddy 完整版 bin/codebuddy 文件。')

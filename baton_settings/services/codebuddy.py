@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from ..config import ROOT, resolve
-from .runtime import HIDDEN, node, stop_host, workspace
+from .runtime import HIDDEN, dedicated_node, node, stop_host, workspace
 from .storage import check_folder
 
 
@@ -27,11 +27,12 @@ def entry_path(value):
     return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
 
 
-def command(entry, selected):
+def command(entry, selected, override=""):
     path = resolve(entry.strip())
     if not path.is_file() or path.name.lower() != "codebuddy":
         raise ValueError("请选择官方完整版的 bin/codebuddy 文件。")
-    return [node(selected.strip()), str(path)]
+    runtime = dedicated_node(override, "CodeBuddy") if override.strip() else node(selected.strip())
+    return [runtime, str(path)]
 
 
 def create_password(folder, value):

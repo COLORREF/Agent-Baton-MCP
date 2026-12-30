@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess as sp
 
 from ..config import ROOT, resolve
-from .runtime import HIDDEN, workspace
+from .runtime import HIDDEN, dedicated_node, workspace
 
 
 class Launcher(IntEnum):
@@ -64,8 +64,8 @@ def launch_options(mode, entry, node_path, auto_launch, validate):
         valid = path.name.lower() == "dsh.cmd" if mode != Launcher.CUSTOM else path.suffix.lower() in (".js", ".mjs", ".cjs", ".exe")
         if not valid or not path.is_file():
             raise ValueError("未找到有效的 DSH 入口，请检查启动方式和路径。")
-        if runtime and (not Path(runtime).is_absolute() or not Path(runtime).is_file() or Path(runtime).name.lower() != "node.exe"):
-            raise ValueError("请选择有效的 DSH 专用 node.exe。")
+        if runtime:
+            dedicated_node(runtime, "DSH")
     return ("" if mode == Launcher.AUTO else entry, runtime, "acp", "false")
 
 

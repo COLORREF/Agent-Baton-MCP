@@ -7,7 +7,7 @@ from baton_settings.services import codex
 
 
 class Registration(unittest.TestCase):
-    fields = codex.registration("D:\\路径\\node.exe", "D:\\test\\src\\server.mjs")
+    fields = codex.registration("D:\\路径\\cmd.exe", "D:\\test\\src\\node.cmd")
 
     def test_update(self):
         for name in ("agent_baton", "agent-baton"):
@@ -19,6 +19,22 @@ class Registration(unittest.TestCase):
             self.assertEqual(item, {**self.fields, "enabled": False, "cwd": "other"})
             self.assertEqual(doc["other"]["value"], 1)
             self.assertIn(b"# keep", result)
+
+    def test_registration_is_stable_across_runtime_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.toml"
+            path.write_text("[mcp_servers.agent_baton]\ncommand = 'D:/node.exe'\n"
+                            "args = ['D:/src/server.mjs']\nenabled = true\n", encoding="utf8")
+            with patch.object(codex, "config_path", return_value=path), patch.object(codex, "node", side_effect=str):
+                self.assertIn("旧版", codex.registration_status("first")[0])
+                _, _, payload, _, snippet = codex.prepare_registration("first")
+                path.write_bytes(payload)
+                self.assertIn("统一入口", codex.registration_status("second")[0])
+                self.assertEqual(codex.registration_snippet(), snippet)
+                self.assertEqual(codex.prepare_registration("second")[2], payload)
+                path.write_bytes(payload + b"\n[mcp_servers.agent_baton.env]\nBATON_NODE = 'custom'\n")
+                with self.assertRaisesRegex(ValueError, "BATON_NODE"):
+                    codex.prepare_registration("first")
 
     def test_conflict_and_backup(self):
         with tempfile.TemporaryDirectory() as directory:

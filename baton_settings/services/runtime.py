@@ -11,6 +11,13 @@ from .storage import check_folder, data_root
 HIDDEN = getattr(sp, "CREATE_NO_WINDOW", 0)
 
 
+def dedicated_node(value, assistant):
+    path = Path(value.strip())
+    if not path.is_absolute() or path.name.lower() != "node.exe" or not path.is_file():
+        raise ValueError(f"请选择有效的 {assistant} 专用 node.exe，或留空沿用公共版本。")
+    return str(path.resolve())
+
+
 def node(selected=None):
     if selected is None:
         selected = config.saved_settings().get("nodePath", "")

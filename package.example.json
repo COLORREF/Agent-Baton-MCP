@@ -4,8 +4,9 @@
   "version": "0.9.2",
   "license": "MIT",
   "engines": { "node": ">=22.15" },
-  "scripts": { "start": "node src/server.mjs" },
+  "scripts": { "start": ".\\src\\node.cmd server" },
   "baton": {
+    "nodePath": "",
     "dataDir": "",
     "idleMinutes": 90,
     "waiting": {
@@ -40,6 +41,7 @@
     },
     "codebuddy": {
       "enabled": false,
+      "nodePath": "",
       "entry": "runtime/codebuddy/bin/codebuddy",
       "openWeb": true,
       "showConsole": false,

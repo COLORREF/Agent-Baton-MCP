@@ -8,7 +8,8 @@ import {EventEmitter} from 'node:events'
 import {DeepSeek} from './dsh.mjs'
 import {Desktop,followDesktop,cancelDesktop} from './dsh-desktop.mjs'
 import {CodeBuddy} from './codebuddy.mjs'
-import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings} from './config.mjs'
+import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending,settings,
+  needsCurrentSettings,loadHistory} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
 import {askOnce} from './dialog.mjs'
 
@@ -289,8 +290,7 @@ async function dispatch(name,a,signal){
       return {accepted:true,pending_count:get(a.run_id).pending_count||0}
     }
     case 'shutdown':
-      if(active.size||busy.size)throw Error('Still running')
-      setTimeout(close,100)
+      retire()
       return {stopping:true}
     default:throw Error('Unknown tool')
   }
@@ -299,7 +299,24 @@ async function dispatch(name,a,signal){
 function waitingForDialog(run){
   return run.approval_ui==='dialog'&&settings.waiting?.duringApproval!==false
 }
-let last=Date.now(),calls=0
+let last=Date.now(),calls=0,closing=false
+function retire(){
+  if(active.size||busy.size||calls>1)throw Error('Still running')
+  closing=true
+  setTimeout(close,100)
+}
+function restartBeforeDispatch(name,args){
+  if(closing)return true
+  if(!needsCurrentSettings(name,args))return false
+  try{checkSettings();return false}
+  catch{
+    // An updated client can replace an idle host. Existing work must retain
+    // its original credentials and owner until the turn has finished.
+    try{retire()}
+    catch{throw Error('旧配置仍有任务或请求进行中。请先等待或取消原任务，完成后再使用新配置。')}
+    return true
+  }
+}
 const server=net.createServer(socket=>{
   socket.on('error',()=>{})
   const ctrl=new AbortController()
@@ -317,6 +334,7 @@ const server=net.createServer(socket=>{
         const {body,mac}=JSON.parse(line)
         if(sign('client:'+client+challenge+body)!==mac)return socket.destroy()
         const {name,args}=JSON.parse(body)
+        if(restartBeforeDispatch(name,args))return socket.end(JSON.stringify({restarting:true})+'\n')
         const data=await dispatch(name,args,ctrl.signal)
         socket.end(JSON.stringify({data})+'\n')
       }catch(e){socket.end(JSON.stringify({error:e.message})+'\n')}
@@ -325,6 +343,7 @@ const server=net.createServer(socket=>{
   })
 })
 async function close(){
+  closing=true
   server.close()
   for(const job of projects.values())(await job.catch(()=>null))?.stop()
   process.exit()
@@ -333,8 +352,9 @@ server.on('error',()=>process.exit(1))
 if(process.platform!=='win32')sign=initHost()
 server.listen(pipe,()=>{
   if(process.platform==='win32')sign=initHost()
-  if(fs.existsSync(journal)){
-    for(const r of JSON.parse(fs.readFileSync(journal,'utf8'))){
+  const saved=loadHistory(journal)
+  if(saved.length){
+    for(const r of saved){
       if(r.backend==='desktop'&&r.state==='running'){
         runs.set(r.run_id,r)
         void executeDesktop(r)

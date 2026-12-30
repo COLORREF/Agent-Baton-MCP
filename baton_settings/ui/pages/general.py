@@ -19,7 +19,8 @@ class GeneralPage(ttk.Frame):
         label(row, "Node.js  ").pack(side="left")
         ttk.Entry(row, textvariable=self.node_path).pack(side="left", fill="x", expand=True)
         ttk.Button(row, text="浏览…", command=self.browse_node).pack(side="left", padx=6)
-        label(self, "选择 node.exe，留空时依次查找本地 runtime 和 PATH。环境变量 BATON_NODE 优先。", True).pack(fill="x")
+        label(self, "Codex、CLI 和配置工具共用此设置。留空时依次查找本地 runtime 和 PATH，BATON_NODE 优先。"
+                    "更新为统一入口后，换版本只需保存并重启 MCP。", True).pack(fill="x")
         self.registration = label(self, "", True)
         self.registration.pack(fill="x", pady=6)
         paths = ttk.Frame(self)
@@ -27,7 +28,7 @@ class GeneralPage(ttk.Frame):
         paths.columnconfigure(1, weight=1)
         self.path_rows = paths
         self.paths = []
-        for i, title in enumerate(("Node.js", "入口")):
+        for i, title in enumerate(("本地 Node.js", "Codex 命令", "入口")):
             ttk.Label(paths, text=title, style="Hint.TLabel").grid(row=i, column=0, sticky="nw", padx=(0, 12))
             value = Hint(paths)
             value.grid(row=i, column=1, sticky="ew")
@@ -86,7 +87,7 @@ class GeneralPage(ttk.Frame):
             self.app.status.set("接入已更新。请先处理已有任务，再重启 Codex。")
 
     def copy_toml(self):
-        text = codex.registration_snippet(self.node_path.get())
+        text = codex.registration_snippet()
         self.clipboard_clear()
         self.clipboard_append(text)
         self.app.status.set("已复制 Codex 配置。")

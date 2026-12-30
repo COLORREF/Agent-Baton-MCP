@@ -21,13 +21,33 @@
 - `config.py` 和 `services/` 不依赖 Tk。文件读写、参数校验、账号操作、模型查询和插件管理可以独立测试。
 - 新增助手时，在 `services/` 中实现调用逻辑，在 `ui/pages/` 中新增带有 `key`、`title` 和上述三个方法的页面类，注册到 `ui/pages/__init__.py` 的 `ADAPTERS`。同步添加对应 MCP 运行适配器和 `package.example.json` 分发默认值。
 
+## 运行时选择与升级
+
+Codex 和批处理命令共用 `src/node.cmd`。它通过 Windows PowerShell 运行 `src/resolve-node.ps1` 查找 node.exe，再由 Node.js 直接处理标准输入和输出。配置工具按相同顺序解析路径，公共版本需要 Node.js 22.15 或更高。
+
+| 用途 | Node.js 选择顺序 |
+|---|---|
+| MCP、后台宿主、命令行和配置工具 | `BATON_NODE` 环境变量 → `baton.nodePath` → 安装目录 `runtime/node.exe` → PATH |
+| CodeBuddy 的账号操作、模型查询和任务 | `baton.codebuddy.nodePath` → 公共版本 |
+| DSH 自定义 JS 入口 | `baton.dsh.nodePath` → 公共版本 |
+| DSH 桌面版、dsh.cmd、原生 EXE | 各自管理运行环境 |
+
+例如公共版本可选 Node.js 22，CodeBuddy 单独选 26。专用路径留空即恢复继承。显式路径失效时请重新选择或清空。若不同进程的 PATH 有差异，建议在“常规与接入”填写绝对路径，并确认没有单独设置 `BATON_NODE` 或 `BATON_CONFIG`。
+
+从 v0.9.2 或更早版本升级时，请按以下顺序操作。
+
+1. 先处理旧任务并停止旧版空闲服务。原地更新程序并保留本机 package.json、运行时和数据目录。
+2. 保留原配置，运行一次 `.\baton.cmd history`。若之前 Codex 固定了另一份 Node.js，建议首次查询就使用旧路径执行 `& 'D:\旧版\node.exe' .\src\cli.mjs history`。宿主启动时按旧版用户、配置文件路径、配置内容和已知 Node.js 路径匹配记录，按 run_id 合并已结束的任务，保留旧文件。无法确认归属的记录和旧进程中的任务保持原状。查询完运行 `.\stop.cmd` 关闭空闲宿主。
+3. 在“常规与接入”点击“检测接入”。旧版直连需点击“更新 Codex 接入”并确认一次，再重启 Codex。普通保存不会修改 Codex 注册。以后更换 Node.js 无需重写 TOML。
+4. 保存设置后重启 MCP。旧任务仍可等待、审批或取消。新配置发起委派、模型查询、原生会话查询或打开网页时，若旧宿主仍有任务，请先处理原任务。空闲时会在执行请求前替换旧宿主。请求已交给助手后不会因断线自动重发。
+
 ## 数据目录与清理
 
 默认在 MCP 安装目录的 `.agent-baton` 中保存数据。指定 BATON_CONFIG 时运行时以配置文件所在目录为准。安装目录需可写。也可在“数据与清理”选择专用本机目录，或运行 `.\configure.ps1 -DataDir 'D:\BatonData'`，留空恢复默认。请勿将数据目录分享、提交或覆盖。
 
-`hosts/` 下的通信密钥和历史按配置隔离。`cli-setup/` 用于登录与查询，`credentials/` 保存用户新建的密码文件。待审批时的 `pending-*` 在安装目录的默认数据文件夹临时保存，便于更改配置后定位旧任务。
+`hosts/` 下的通信密钥和历史按当前用户、配置文件路径及数据目录隔离。更换 Node.js 或编辑同一文件的其他设置会沿用原任务记录。切换账号后也请留意旧任务摘要，需隔离历史时使用不同配置文件或数据目录。`cli-setup/` 用于登录与查询，`credentials/` 保存用户新建的密码文件。待审批时的 `pending-*` 在安装目录的默认数据文件夹临时保存，便于更改配置后定位旧任务。
 
-升级不会自动搬迁或清理用户目录。勾选“查看用户目录中的旧数据”可管理 `%USERPROFILE%\.agent-baton`。切换前请先结束任务并停止空闲宿主。若要沿用原数据位置，可将其设为自定义目录。不同配置的历史仍相互隔离。
+升级不会自动搬迁或清理用户目录。勾选“查看用户目录中的旧数据”可管理 `%USERPROFILE%\.agent-baton`。切换前请先结束任务并停止空闲宿主。若要沿用原数据位置，可将其设为自定义目录。不同配置文件的历史仍相互隔离。
 
 “数据记录”统一列出宿主、密码、备份、查询目录和旧版回收项。按 Ctrl 多选，确认后调用 Windows 系统回收站，恢复请使用资源管理器。清理立即生效，删除密码文件可能影响登录。正在运行的宿主、无法验证的链接和发生变动的记录不处理。自定义目录只识别约定的子目录和审批标记。
 
@@ -117,7 +137,7 @@ Codex 选中技能后才读取正文。MCP 启动时通过 `initialize.instructi
    > 通过 agent_baton 的 baton_send 让 CodeBuddy 在当前项目绝对目录中只读分析目录结构，禁止修改和执行命令。用 baton_wait 阻塞等待，有审批时通知我，完成后总结。
 
 3. 仅 CodeBuddy 完整版的新会话在首个工具、审批、正文或结束事件到达时尝试用默认浏览器打开官方 Web UI。已有会话追加不会反复打开网页。网页显示同一项目的会话，必要时刷新并在侧栏选择目标对话。baton_open 可重开服务页面，不保证精确跳转。网页与 ACP 都可以在相同会话中继续输入，避免两端同时提交。可见界面是 CodeBuddy 官方网页。
-4. 也可运行 `.\configure.ps1` 查看本机 TOML。command 指向 node.exe，args 包含 src/server.mjs 的绝对路径。新版无需 `--long-wait`，请设置 `tool_timeout_sec = 3600` 并重启 Codex，避免客户端提前中断。客户端必须允许在目标目录启动 CodeBuddy、访问本机回环网络和当前用户状态。
+4. 也可运行 `.\configure.ps1` 查看本机 TOML。command 指向系统 cmd.exe，args 调用安装目录的 src/node.cmd 并传入 server。请设置 `tool_timeout_sec = 3600` 并重启 Codex，避免客户端提前中断。客户端需允许执行本地启动脚本、在目标目录启动助手、访问本机回环网络和当前用户状态。
 
 ## 运行时与登录
 
@@ -183,8 +203,8 @@ turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_
 .\configure.ps1 -NodePath 'D:\Program Files\Node.js\node.exe' -CodeBuddyEntry 'D:\apps\codebuddy\bin\codebuddy'
 ```
 
-指定的入口必须是受信任的完整 JS 启动文件，不能传 npm 的 .cmd。路径保存在 package.json 的 `baton.nodePath` 和 `baton.codebuddy.entry`。图形工具、configure.ps1 和 .cmd 启动器依次使用 BATON_NODE 环境变量、已保存的 Node 路径、开发目录 runtime/node.exe、PATH 中的 node.exe。更改 Node 路径后请重新复制已手动部署的 TOML。可选 BATON_CONFIG 指定配置文件绝对路径，entry 相对于该文件解析。未启用时不下载、不启动 CLI。
+指定的 CodeBuddy 入口必须是受信任的完整 JS 启动文件，不能传 npm 的 .cmd。路径保存在 package.json 的 `baton.nodePath` 和 `baton.codebuddy.entry`。可用 BATON_CONFIG 指定运行时配置文件绝对路径，CodeBuddy entry 相对于该文件解析。未启用时不下载、不启动 CLI。
 
-宿主通过带双向 HMAC 握手的命名管道连接。[数据目录](#数据目录与清理)下保存 IPC 密钥和本地 runs.json，包含目录、会话 ID 及回复摘要，按敏感文件保管。baton 配置、文件路径或 Node 路径改变会切换宿主和历史命名空间。改配置前先运行 stop.cmd。分发时仅发送源码包，不复制本机状态。
+宿主通过带双向 HMAC 握手的命名管道连接。[数据目录](#数据目录与清理)下保存 IPC 密钥和本地 runs.json，包含目录、会话 ID 及回复摘要，按敏感文件保管。分发时仅发送源码包，不复制本机状态。
 
 参考 [CodeBuddy ACP 文档](https://www.codebuddy.cn/docs/cli/acp) 和 [Web UI 文档](https://www.codebuddy.cn/docs/cli/web-ui)。当前验证版本为 CodeBuddy 2.188.1，升级后请复测。

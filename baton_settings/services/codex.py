@@ -23,8 +23,11 @@ def skill_path():
     return Path.home() / ".agents" / "skills" / "agent-baton" / "SKILL.md"
 
 
-def registration(exe, server):
-    return {"command": str(exe), "args": [str(server)], "tool_timeout_sec": 3600}
+def registration(exe, launcher):
+    if any(c in str(launcher) for c in '%&^|<>"\r\n'):
+        raise ValueError("安装路径含命令行特殊字符，请移到普通目录后再注册。")
+    return {"command": str(exe), "args": ["/d", "/v:off", "/c", "call", str(launcher), "server"],
+            "tool_timeout_sec": 3600}
 
 
 def snippet(name, fields):
@@ -102,8 +105,9 @@ def install(path, baseline, payload):
         tmp.unlink(missing_ok=True)
 
 
-def desired(selected):
-    return registration(node(selected.strip()), ROOT / "src/server.mjs")
+def desired():
+    shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/cmd.exe"
+    return registration(shell, ROOT / "src/node.cmd")
 
 
 def registration_status(selected):
@@ -112,9 +116,13 @@ def registration_status(selected):
     _, name, item = inspect(path.read_bytes() if path.exists() else b"")
     if item is None:
         return f"{path}\n未注册 Agent Baton", []
-    expected = desired(selected)
+    expected = desired()
     diff = [k for k in expected if item.get(k) != expected[k]]
-    state = "需要更新 " + ", ".join(diff) if diff else "参数匹配"
+    state = "需要更新 " + ", ".join(diff) if diff else "统一入口已注册"
+    if str(item.get("command", "")).lower().endswith(("node", "node.exe")):
+        state = "旧版直连，请更新接入一次"
+    if any((item.get("env") or {}).get(key) for key in ("BATON_CONFIG", "BATON_NODE")):
+        state += "（Codex 有独立环境变量，请核对）"
     if item.get("enabled") is False:
         state += "（已禁用）"
     args = item.get("args") or []
@@ -122,25 +130,26 @@ def registration_status(selected):
     text = f"{name} · {state} · tool_timeout_sec = {timeout}"
     if timeout != 3600:
         text += "（建议 3600）"
-    values = [item.get("command") or "未指定", str(args[0] if args else "未指定")
-              + ("  --long-wait" if "--long-wait" in args else "")]
+    entry = args[4] if args[:4] == expected["args"][:4] and len(args) >= 5 else args[0] if args else "未指定"
+    values = [node(selected.strip()), item.get("command") or "未指定", entry]
     return text, values
 
 
 def prepare_registration(selected):
     path = config_path()
     old = path.read_bytes() if path.exists() else None
-    fields = desired(selected)
+    node(selected.strip())
+    fields = desired()
     _, name, current = inspect(old or b"")
-    if current and (current.get("env") or {}).get("BATON_CONFIG"):
-        raise ValueError("已有 BATON_CONFIG 自定义路径，请手动核对接入配置。")
+    if current and any((current.get("env") or {}).get(key) for key in ("BATON_CONFIG", "BATON_NODE")):
+        raise ValueError("已有 BATON_CONFIG 或 BATON_NODE 覆盖，请手动核对接入配置。")
     return path, old, patch(old or b"", fields), name, snippet(name, fields)
 
 
-def registration_snippet(selected):
+def registration_snippet():
     path = config_path()
     name = inspect(path.read_bytes())[1] if path.exists() and tomllib else "agent_baton"
-    return snippet(name, desired(selected))
+    return snippet(name, desired())
 
 
 def prepare_skill():

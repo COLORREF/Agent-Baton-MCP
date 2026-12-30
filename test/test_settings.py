@@ -275,6 +275,34 @@ class SettingsLayout(unittest.TestCase):
         select(dsh.CUSTOM)
         self.assertFalse(app.has_changes())
 
+    def test_codebuddy_runtime_is_optional_and_does_not_replace_global(self):
+        app = self.app
+        code = app.pages[0]
+        entry = self.home / "codebuddy"
+        entry.touch()
+        code.entry.set(str(entry))
+        global_node = self.home / "node.exe"
+        global_node.touch()
+        dedicated = self.home / "new" / "node.exe"
+        dedicated.parent.mkdir()
+        dedicated.touch()
+        app.node_path.set(str(global_node))
+        code.node_path.set(str(dedicated))
+        with patch.dict(os.environ, BATON_NODE=str(global_node)):
+            self.assertEqual(code.command()[0], str(dedicated))
+            app.save()
+            self.assertEqual(app.doc["baton"]["codebuddy"]["nodePath"], str(dedicated))
+            self.assertEqual(app.doc["baton"]["nodePath"], str(global_node))
+            self.assertFalse(app.has_changes())
+            code.options.update_models({"models": [{"id": "test"}]})
+            code.node_path.set(str(self.home / "missing/node.exe"))
+            self.assertFalse(code.models["values"])
+            with self.assertRaisesRegex(ValueError, "CodeBuddy"):
+                code.command()
+            code.node_path.set("")
+            self.assertTrue(app.has_changes())
+            self.assertEqual(code.command()[0], str(global_node))
+
     def test_cli_change_invalidates_stale_results_and_keeps_preferences(self):
         app = self.app
         code, dsh = app.pages

@@ -11,12 +11,14 @@ test('password change during a run, queued approvals and fresh MCP configuration
   const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'baton-approval-'))
   process.env.USERPROFILE=process.env.HOME=cwd
   const file=process.env.BATON_CONFIG=path.join(cwd,'package.json')
-  const codebuddy={enabled:true,entry:'mock.mjs',openWeb:false}
+  const codebuddy={enabled:true,entry:'mock.mjs',openWeb:false,nodePath:process.env.BATON_TEST_NODE||process.execPath}
   let dataDir=path.join(cwd,'custom data')
   const save=()=>fs.writeFileSync(file,JSON.stringify({baton:{codebuddy,approvalDialog:false,dataDir}}))
   save()
   fs.writeFileSync(path.join(cwd,'mock.mjs'),String.raw`
 import http from 'node:http'
+import fs from 'node:fs'
+fs.writeFileSync('codebuddy-runtime.txt',process.execPath)
 const mode=process.argv[process.argv.indexOf('--permission-mode')+1]
 let prompt
 http.createServer(async(req,res)=>{
@@ -108,6 +110,7 @@ http.createServer(async(req,res)=>{
       }
       const request={cwd,message:'delay'}
       const first=await tool('send',request)
+      assert.equal(fs.readFileSync(path.join(cwd,'codebuddy-runtime.txt'),'utf8'),codebuddy.nodePath)
       assert.equal(first.state,'turn_ended')
       assert.equal(first.model,'default')
       const timeout=await tool('send',{...request,timeout_ms:5})
@@ -135,6 +138,12 @@ http.createServer(async(req,res)=>{
   const pending=await wait(run_id)
   assert.equal(pending.state,'needs_input')
   assert.match(pending.action,/approve.cmd/)
+  // A new client must find the same task before and after an in-place edit.
+  codebuddy.defaultEffort='default'
+  save()
+  assert.equal(fresh('wait',{run_ids:[run_id],timeout_ms:500}).pending_count,2)
+  assert.equal(fresh('inspect',{run_id}).id,11)
+  assert.equal(fresh('history').length,5)
   codebuddy.password='fake-password-for-test-only'
   codebuddy.permissionMode='auto'
   dataDir=''

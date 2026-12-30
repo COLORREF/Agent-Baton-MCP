@@ -5,7 +5,8 @@ param(
     [switch]$NoBrowser
 )
 $ErrorActionPreference = 'Stop'
-$server = Join-Path $PSScriptRoot 'src\server.mjs'
+$server = Join-Path $PSScriptRoot 'src\node.cmd'
+$launcher = Join-Path $env:SystemRoot 'System32\cmd.exe'
 $config = Join-Path $PSScriptRoot 'package.json'
 if (!(Test-Path -LiteralPath $config)) {
     [IO.File]::Copy((Join-Path $PSScriptRoot 'package.example.json'), $config)
@@ -16,13 +17,6 @@ if ($NodePath) {
     if ($item.PSIsContainer -or $item.Name -ne 'node.exe') {throw 'Expected node.exe'}
     $settings.baton | Add-Member -Force -NotePropertyName nodePath -NotePropertyValue $item.FullName
 }
-$node = $env:BATON_NODE
-if (!$node) { $node = $settings.baton.nodePath }
-if (!$node) {
-    $node = Join-Path $PSScriptRoot 'runtime\node.exe'
-    if (!(Test-Path -LiteralPath $node -PathType Leaf)) { $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source }
-}
-$node = (Get-Item -LiteralPath $node).FullName
 if ($CodeBuddyEntry) {
     $entry = Get-Item -LiteralPath $CodeBuddyEntry
     if ($entry.PSIsContainer -or $entry.Name -ne 'codebuddy') {throw 'Expected the official JS entry .../bin/codebuddy'}
@@ -45,10 +39,11 @@ if ($PSBoundParameters.ContainsKey('DataDir')) {
 if ($NodePath -or $CodeBuddyEntry -or $PSBoundParameters.ContainsKey('DataDir')) {
     [IO.File]::WriteAllText($config,($settings | ConvertTo-Json -Depth 20))
 }
-if ($node.Contains("'") -or $server.Contains("'")) {throw "TOML path contains quote"}
+$null = & (Join-Path $PSScriptRoot 'src\resolve-node.ps1')
+if ($launcher.Contains("'") -or $server -match "['%&^|<>]") {throw "Unsupported shell or TOML path"}
 @"
 [mcp_servers.agent_baton]
-command = '$node'
-args = ['$server']
+command = '$launcher'
+args = ['/d', '/v:off', '/c', 'call', '$server', 'server']
 tool_timeout_sec = 3600
 "@

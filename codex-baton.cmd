@@ -1,4 +1,3 @@
 @echo off
 setlocal
-call "%~dp0src\node.cmd" || exit /b 1
-codex -c "mcp_servers.agent_baton={command='%BATON_NODE%',args=['%~dp0src\server.mjs'],tool_timeout_sec=3600}" %*
+codex -c "mcp_servers.agent_baton={command='%SystemRoot%\System32\cmd.exe',args=['/d','/v:off','/c','call','%~dp0src\node.cmd','server'],tool_timeout_sec=3600}" %*

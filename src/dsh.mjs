@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
 import fs from 'node:fs'
 import path from 'node:path'
-import {settings,root} from './config.mjs'
+import {settings,root,cliNode} from './config.mjs'
 import {observe} from './options.mjs'
 
 export function desktopLauncher(){
@@ -37,8 +37,7 @@ export class DeepSeek {
     }else{
       if(!/\.(?:[cm]?js|exe)$/i.test(entry))throw Error('请选择 dsh.cmd、JS 或 EXE 入口。')
       const js=!entry.toLowerCase().endsWith('.exe')
-      if(js&&this.options.nodePath&&!path.isAbsolute(this.options.nodePath))throw Error('请填写 DSH Node.js 绝对路径。')
-      this.child=spawn(js?(this.options.nodePath||process.execPath):entry,[...(js?[entry]:[]),'--profile','acp'],launch)
+      this.child=spawn(js?cliNode(this.options.nodePath,'DSH'):entry,[...(js?[entry]:[]),'--profile','acp'],launch)
     }
     const fail=()=>this.stop()
     this.child.once('error',fail).once('close',fail)

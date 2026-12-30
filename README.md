@@ -13,6 +13,9 @@ Agent Baton MCP 让 Windows 上的 Codex 把任务委派给其他编程助手。
 2. 打开 `AgentBaton.pyw`，在“常规与接入”选择 `node.exe`（PATH 中已有可留空），按需启用适配器并保存。
    - **DeepSeek Harness** 新配置默认选择桌面版。完全退出 Harness 后，在配置页点击“一键安装插件”。推荐 `link`，插件随本项目更新。需要移动项目目录时可选 `file` 安装独立副本。启动桌面版并点击“获取模型”，按供应商和模型名称选择。也可通过 `dsh.cmd` 或 JS / EXE 使用 ACP，但对话无法实时同步到桌面版，也不会按工作区自动分类。[配置步骤](docs/usage.md#deepseek-harness)
    - **CodeBuddy** 选择完整版 `bin/codebuddy` 并检查账号。路径保存在本机 `package.json`。
+3. 在“常规与接入”点击“更新 Codex 接入”并重启 Codex。原来直接注册 `node.exe` 的用户也需要更新一次。之后更换公共 Node.js 只需保存并重启 MCP。
+
+Codex、CLI 和配置工具共用本地 Node.js 设置。同一用户、配置文件及数据目录下，换版本或修改普通设置后仍能查询历史、等待和取消原任务。CodeBuddy 和 DSH 的自定义 JS 入口可各自指定专用 Node.js，留空沿用公共版本。[运行时选择与升级步骤](docs/usage.md#运行时选择与升级)
 
 ## 等待、审批和网页登录
 
@@ -120,6 +123,8 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 ## 参与开发
 
 **提交前请阅读[提交信息规范](docs/commit-message.md)。** 使用 Node.js 分别运行 `test/options.mjs`、`test/offline.mjs`、`test/routing.mjs`、`test/permissions.mjs`、`test/waiting.mjs`、`test/storage.mjs`、`test/dsh.mjs`、`test/desktop.mjs` 和 `test/desktop-plugin.mjs` 进行离线测试，使用 `python -m unittest discover -s test` 检查配置窗口、接入、技能安装和数据管理。`test/live.mjs` 和 `test/control.mjs` 会真正调用已登录的默认适配器。
+
+Windows 上可设置 `BATON_TEST_PRIMARY` 和 `BATON_TEST_NODE` 为两个版本的 node.exe 绝对路径，分别作为公共版本和专用版本，验证跨版本委派、等待、取消和服务切换。测试使用临时目录和本地模拟助手。
 
 [桌面集成测试](docs/desktop.md)使用本机 Harness Host、临时 Profile 和本地模拟供应商，涵盖原生审批、用户提问、重连、取消和 MCP 静默等待。
 

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import {createInterface} from 'node:readline'
-import {cfg as defaultConfig,entry,nonce} from './config.mjs'
+import {cfg as defaultConfig,entry,nonce,cliNode} from './config.mjs'
 
 const host='127.0.0.1'
 export const login='未登录 CodeBuddy。请打开 AgentBaton.pyw 或 login.cmd，点击登录，在浏览器完成官方授权后重试。https://www.codebuddy.cn/docs/cli/quickstart'
@@ -44,7 +44,7 @@ export class CodeBuddy {
     if(!['default','auto','acceptEdits','plan','dontAsk','bypassPermissions'].includes(mode))throw Error('不支持的 CodeBuddy 权限模式，请检查 CodeBuddy 页。')
     args.push(this.entry,'--serve','--host',host,'--port',String(this.port),'--auth','password','--permission-mode',mode)
     if(!persist)args.push('--no-session-persistence')
-    this.child=spawn(process.execPath,args,{
+    this.child=spawn(cliNode(this.options.nodePath,'CodeBuddy'),args,{
       cwd:this.cwd,windowsHide:!visible,detached:visible,stdio:visible?['ignore','ignore','ignore','ipc']:'ignore',
       env:{...process.env,SERVER__HOST:host,CODEBUDDY_GATEWAY_PASSWORD:this.password,DISABLE_AUTOUPDATER:'1'}
     })

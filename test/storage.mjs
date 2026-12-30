@@ -5,6 +5,44 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {createHash} from 'node:crypto'
+
+test('one task namespace across runtime and config changes, scoped import of completed legacy runs',async t=>{
+  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'baton-scope-'))
+  const file=path.join(cwd,'package.json')
+  const env={...process.env,USERPROFILE:cwd,HOME:cwd,BATON_CONFIG:file}
+  const save=baton=>fs.writeFileSync(file,JSON.stringify({baton}))
+  const run=(code,overrides={})=>execFileSync(process.execPath,['--input-type=module','-e',code],
+    {env:{...env,...overrides},encoding:'utf8',windowsHide:true,timeout:10000,stdio:'pipe'}).trim()
+  const inspect=overrides=>run("import {dir} from './src/config.mjs';console.log(dir)",overrides)
+  const base=path.join(cwd,'.agent-baton','hosts')
+  t.after(()=>fs.rmSync(cwd,{recursive:true,force:true,maxRetries:4}))
+  const settings={nodePath:path.join(cwd,'old','node.exe')}
+  save(settings)
+  const folder=inspect()
+  const seed=(exe,records)=>{
+    const tag=createHash('sha256').update(cwd+file+JSON.stringify(settings)+exe).digest('hex').slice(0,24)
+    const dir=path.join(base,tag)
+    fs.mkdirSync(dir,{recursive:true})
+    fs.writeFileSync(path.join(dir,'runs.json'),JSON.stringify(records))
+  }
+  const one={run_id:'previous',state:'turn_ended',summary:'result'}
+  seed(settings.nodePath,[one,{run_id:'active',state:'running'}])
+  seed(process.execPath,[one,{run_id:'other',state:'cancelled'}])
+  seed('unrelated',[{run_id:'unrelated',state:'turn_ended'}])
+  const read=()=>JSON.parse(run("import {call} from './src/client.mjs';try{console.log(JSON.stringify(await call('history')))}finally{await call('shutdown',{},undefined,false)}"))
+  assert.deepEqual(read().map(r=>r.run_id).sort(),['other','previous'])
+  await delay(350)
+  save({nodePath:process.execPath,idleMinutes:30})
+  assert.equal(inspect(),folder)
+  assert.deepEqual(read().map(r=>r.run_id).sort(),['other','previous'])
+  await delay(350)
+  const alternate=path.join(cwd,'separate.json')
+  fs.copyFileSync(file,alternate)
+  assert.notEqual(inspect({BATON_CONFIG:alternate}),folder)
+  save({dataDir:path.join(cwd,'elsewhere')})
+  assert.notEqual(path.basename(inspect()),path.basename(folder))
+})
 
 test('default location keeps old histories and creates no state during inspection',async t=>{
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'baton-dir-'))
