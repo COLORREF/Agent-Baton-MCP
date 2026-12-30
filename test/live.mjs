@@ -21,7 +21,7 @@ async function start(){
   p=spawn(process.execPath,['src/server.mjs'],{stdio:['pipe','pipe','inherit'],windowsHide:true})
   lines=createInterface({input:p.stdout})[Symbol.asyncIterator]()
   await invoke('initialize',{protocolVersion:'2025-06-18'})
-  assert.equal((await invoke('tools/list')).tools.length,6)
+  assert.equal((await invoke('tools/list')).tools.length,7)
 }
 async function finish(r){
   const x=await tool('wait',{run_ids:[r.run_id],timeout_ms:90000})

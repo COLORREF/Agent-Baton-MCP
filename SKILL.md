@@ -47,7 +47,8 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 - `model_not_found` 尚未发送。说明请求的模型、检查过的助手及可用数量，询问是否查看模型列表或更换模型。不要擅自省略模型或改用另一助手。
 
 - 命令行返回 `wait_timeout` 时用同一 ID 执行 `& $baton wait --run-id $id`，不要轮询 history。遇到审批时遵循上面的人工处理规则。
-- `turn_ended` 时检查 summary、failed_tools、reported_diffs，并按任务独立核对文件、差异和测试结果。摘要可能截断。桌面结果中 `user_intervened` 表示有额外用户输入，`reported_diffs` 可能为空，仍需核对工作区。
+- `turn_ended` 时检查 summary、review、failed_tools、changed_files、tests 和 actual_model。缺少报告表示未知。工具已结束或退出码为零都不能替代独立验收。桌面 `user_intervened` 表示有额外输入。按任务核对工作区差异和测试结果。
+- 摘要截断且需要原文时，调用 `baton_result` 或 `result --run-id ID`，按 next_offset 翻页直到 null。检查 coverage，tail 表示只保留尾部，summary_only 表示仅有摘要。不要重新发送任务来索取同一份回执。
 - `interrupted`、`incomplete`、`cancelled` 或命令报错时说明原因。认证问题交由用户在 AgentBaton.pyw 处理，不自动换助手或重发。
 - 命令行发送回执丢失时先用 `& $baton history --cwd .` 核对，避免重复派发。不要输出本机配置、凭据或私密对话。
 

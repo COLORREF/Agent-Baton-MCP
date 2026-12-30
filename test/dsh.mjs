@@ -38,6 +38,14 @@ for await(const line of createInterface({input:process.stdin})){
     const text=p.prompt[0].text
     if(text==='ask')send({id:100,method:'session/request_permission',params:{sessionId,options:[{kind:'reject_once',optionId:'no'}]}})
     else if(text!=='wait'){
+      if(text.startsWith('long-answer')){
+        for(const update of [
+          {sessionUpdate:'tool_call',toolCallId:'1',title:'bash',rawInput:{command:'pytest -k hiddenargument'}},
+          {sessionUpdate:'tool_call_update',toolCallId:'1',status:'completed',rawOutput:{exitCode:1}},
+          {sessionUpdate:'tool_call',toolCallId:'2',title:'edit',content:[{type:'diff',path:'src/example.py'}]},
+          {sessionUpdate:'tool_call_update',toolCallId:'2',status:'failed'}
+        ])send({method:'session/update',params:{sessionId,update}})
+      }
       send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}}})
       reply({stopReason:'end_turn'})
     }
@@ -79,4 +87,27 @@ for await(const line of createInterface({input:process.stdin})){
   await call('decide',{run_id:c.run_id,id:100,allow:false})
   assert.equal((await wait(c)).state,'turn_ended')
   assert.equal((await wait(await call('send',{cwd,session_id:'old',message:'again'}))).summary,'again')
+  const long='long-answer😀'+'世界'.repeat(3600)
+  const {run_id}=await call('send',{cwd,message:long})
+  const result=await wait({run_id})
+  assert.equal(result.actual_model,null)
+  assert.equal(result.summary_truncated,true)
+  assert.equal(result.summary.length,4000)
+  assert.equal(result.failed_tools,1)
+  assert.deepEqual(result.changed_files,['src/example.py'])
+  assert.deepEqual(result.tests,[{runner:'pytest',status:'failed',exit_code:1}])
+  assert.ok(!JSON.stringify(result).includes('hiddenargument'))
+  assert.ok(!JSON.stringify(await call('history')).includes('long-answer'))
+  assert.ok(!JSON.stringify(tasks('list')).includes('long-answer'))
+  assert.equal(tasks('reply',snapshot.host,run_id).text,long)
+  const first=await call('result',{run_id,limit:12})
+  assert.equal(first.text,'long-answer😀')
+  const next=JSON.parse(execFileSync(process.execPath,['src/cli.mjs','result','--run-id',run_id,'--offset',String(first.next_offset)]))
+  assert.equal(next.next_offset,null)
+  assert.equal(first.text+next.text,long)
+  await assert.rejects(call('result',{run_id,limit:16001}),/limit/)
+  const {dir}=await import('../src/config.mjs')
+  assert.ok(!fs.readFileSync(path.join(dir,'runs.json'),'utf8').includes('long-answer'))
+  fs.writeFileSync(path.join(dir,'reply-'+run_id+'.txt'),'changed')
+  await assert.rejects(call('result',{run_id}),/已更改/)
 })

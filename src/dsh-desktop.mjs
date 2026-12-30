@@ -97,7 +97,7 @@ export function cancelDesktop(run){
   return request('cancel',identity(run))
 }
 export function inspectDesktop(run){
-  return request('inspect',identity(run),4000)
+  return request('inspect',{...identity(run),receipt_v:2},4000)
 }
 
 // Never retry send or launch the app while observing a previous submission.
@@ -115,7 +115,7 @@ export async function followDesktop(run,message,progress,rpc=request){
   let since
   for(;;){
     try{
-      const status=await rpc('wait',identity(run))
+      const status=await rpc('wait',{...identity(run),receipt_v:2})
       if(status.state!=='running')return status
       if(since||run.phase!==status.phase||run.tools_started!==status.tools_started)
         progress({phase:status.phase,tools_started:status.tools_started})

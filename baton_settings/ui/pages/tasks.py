@@ -61,6 +61,8 @@ class TasksPage(ttk.Frame):
             btn.pack(side="left", padx=(0, 6))
         self.stop = ttk.Button(bar, text="取消任务…", command=self.cancel, state="disabled")
         self.stop.pack(side="right")
+        self.reply = ttk.Button(bar, text="查看长回复", command=self.read_reply, state="disabled")
+        self.reply.pack(side="left")
         bottom = ttk.Frame(self)
         bottom.pack(fill="both", expand=True)
         self.detail = tk.Text(bottom, height=7, width=40, wrap="word", state="disabled", relief="flat",
@@ -159,6 +161,7 @@ class TasksPage(ttk.Frame):
         for key, button in self.buttons.items():
             button.state(["!disabled" if row.get(key) else "disabled"])
         self.stop.state(["!disabled" if row.get("active") else "disabled"])
+        self.reply.state(["!disabled" if row.get("summary_truncated") and row.get("reply_available") else "disabled"])
         text = tasks.details(row) if row else "没有匹配的任务。"
         if self.detail.get("1.0", "end-1c") != text:
             self.detail.configure(state="normal")
@@ -171,6 +174,21 @@ class TasksPage(ttk.Frame):
             self.clipboard_clear()
             self.clipboard_append(value)
             self.app.status.set("已复制编号。")
+
+    def read_reply(self):
+        owner, rid = self.data["host"], self.current()["run_id"]
+
+        def display(result):
+            window = tk.Toplevel(self)
+            coverage = "仅保留尾部" if result["partial"] else "已保存回复"
+            window.title(f"{coverage} · {rid}")
+            text = tk.Text(window, wrap="word", padx=12, pady=12, font="TkDefaultFont")
+            self.scrolled(window, text)
+            text.insert("1.0", result["text"])
+            text.configure(state="disabled")
+            self.app.status.set("已读取本地回复。")
+
+        self.app.run("正在读取本地回复…", lambda: tasks.request("reply", owner, rid), display)
 
     def cancel(self):
         row = self.current()

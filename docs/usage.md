@@ -214,12 +214,21 @@ Node.js 和 CodeBuddy 完整版可以分别放在任意目录。开发时可选�
 | baton_send | cwd 绝对目录、message、可选 harness、session_id、model、effort、context_window、background、timeout_ms | 默认等待本轮结束、需命令行审批或超时。并行派发使用 background 为 true，只返回回执。相同会话正在执行时拒绝第二次发送 |
 | baton_wait | run_ids 数组、可选 timeout_ms | 等待任一运行结束、需要人工介入或超时。timeout_ms 可缩短本次等待，不能延长配置的等待时限 |
 | baton_history | 可选 cwd 和 harness | 最近 20 次委派及此前仍活动的任务，不含正文 |
+| baton_result | run_id、可选 offset 和 limit | 分页读取该轮已保存的助手回复。默认 8000 字符，每次最多 16000 |
 | baton_open | run_id | 仅 CodeBuddy 可打开对应项目官方 Web UI |
 | baton_cancel | run_id | 请求宿主停止。需等待最终取消回执 |
 
 wait_timeout 仅表示此次等待到期，开启自动续等时用原 run_ids 再等。多任务返回后移除已结束 ID。needs_input 时提示用户处理再等。客户端取消等待只断开订阅。不要重复调用 history 轮询。send 回复丢失时先检查历史，避免重复派发。CLI 的 send 仍只返回回执，run 会等待一次。
 
-turn_ended 只说明一轮结束。summary 保留最后 4000 个字符，failed_tools 和 reported_diffs 仅汇总协议报告的失败工具及 diff，不代表完整磁盘差异或测试验收。未覆盖的结束原因返回 incomplete。Codex 仍需独立审核修改与测试结果。故障恢复不会自动重试委派或重新执行已调用的工具。
+### 委派结果与验收
+
+`turn_ended` 说明本轮结束，Codex 还需独立审核文件、差异与测试。未覆盖的结束原因返回 `incomplete`。故障恢复不会重新派发任务或执行工具。
+
+- `requested_model` 是用户输入的模型条件，`model` 是选定的模型 ID，`actual_model` 取自桌面最后一条助手消息的来源。ACP 无此证据时返回 null。耗时 `duration_ms` 从任务受理算到记录结束，包含等待审批及重连。
+- `changed_files` 仅汇总本轮工具报告的差异路径，保留兼容字段 `reported_diffs`。没有报告时为 null，不能据此认定工作区没有变化。最多收录 60 条路径和 30 条测试命令，超限标记 `evidence_truncated`。
+- `tests` 记录能识别的简单测试命令类别和执行状态。未识别时为 null。observed 表示发现调用，tool_completed 表示工具已结束，exit_zero 表示报告退出码 0，failed 表示工具或命令失败。不会凭助手自述判断测试通过。检查 `review` 的复核提示、`failed_tools` 和 `user_intervened`，再决定是否接受结果。
+- `summary` 保留回复末 4000 个 Unicode 码点。桌面取本轮最后一条助手消息的文本，ACP 拼接本轮助手文本块。若 `summary_truncated` 和 `reply_available` 都为真，可在任务管理中点击“查看长回复”，或调用 `baton_result`，命令行使用 `.\baton.cmd result --run-id <编号> --offset 0`。按返回的 next_offset 继续读取，直到为 null。coverage 为 full 表示所取文本完整，tail 表示仅保留末 256000 个码点，summary_only 表示旧记录或仅有摘要。
+- 长回复以明文保存在当前服务数据目录的 `reply-<任务编号>.txt`，随对应后台历史一起清理。回复可能包含敏感信息。不要分享数据目录。工具证据不保存原始命令、工具输出和推理块。旧版本缺少的证据不会推测补全。
 
 ## 分发
 

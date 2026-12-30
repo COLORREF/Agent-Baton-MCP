@@ -8,6 +8,7 @@ const usage=`Agent Baton | run from the target project, no Codex registration re
   baton.cmd wait --run-id ID [--run-id ID ...] [--timeout-ms 240000]
   baton.cmd models [--details] [--harness NAME] [--cwd DIR] [--session-id ID]
   baton.cmd history [--harness NAME] [--cwd DIR] [--native-sessions]
+  baton.cmd result --run-id ID [--offset 0] [--limit 8000]
   baton.cmd recover             (reattach existing work only, never resend)
   baton.cmd open --run-id ID    (CodeBuddy only)
   baton.cmd cancel --run-id ID  (explicit cancellation only)
@@ -22,7 +23,7 @@ const session=[...common,'session-id']
 const send=[...session,'model','message','stdin','effort','context-window']
 const commands={
   run:[...send,'timeout-ms'],send,models:[...session,'details'],history:[...common,'native-sessions'],
-  wait:['run-id','timeout-ms'],open:['run-id'],cancel:['run-id'],recover:[]
+  wait:['run-id','timeout-ms'],open:['run-id'],cancel:['run-id'],recover:[],result:['run-id','offset','limit']
 }
 const print=value=>console.log(JSON.stringify(value))
 async function main([cmd,...args]){
@@ -39,6 +40,10 @@ async function main([cmd,...args]){
     seen.add(name)
   }
   const input={}
+  for(const field of ['offset','limit'])if(v[field]!==undefined){
+    if(!/^\d+$/.test(v[field]))throw Error('Invalid --'+field)
+    input[field]=Number(v[field])
+  }
   if(v.harness){
     if(!['codebuddy','dsh'].includes(v.harness))throw Error('Invalid --harness')
     input.harness=v.harness

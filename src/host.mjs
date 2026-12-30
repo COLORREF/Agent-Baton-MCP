@@ -12,6 +12,8 @@ import {root,currentHost,dir,initHost,idle,nonce,check,checkSettings,markPending
   needsCurrentSettings,loadHistory,version} from './config.mjs'
 import {routes,prepare} from './routing.mjs'
 import {askOnce} from './dialog.mjs'
+import {evidence,replyFields,replyLimit} from '../plugins/agent-baton-dsh/receipt.mjs'
+import {finish,resultPage} from './results.mjs'
 
 const {pipe}=currentHost
 let sign
@@ -37,6 +39,7 @@ function save(){
   fs.renameSync(journal+'.tmp',journal)
 }
 function update(run,state,fields={}){
+  if(!['running','needs_input'].includes(state))fields=finish(run,fields)
   if((state==='needs_input')!==(run.state==='needs_input')){
     markPending(run.run_id,state==='needs_input')
   }
@@ -174,13 +177,15 @@ async function executeDesktop(run,message){
   }
 }
 async function execute(run,conn,message,app,shouldOpen){
-  let text=''
+  let text='',clipped=false
   function show(){
     if(!shouldOpen||process.platform!=='win32')return
     shouldOpen=false
     app.open()
   }
-  const failed=new Set(),files=new Set()
+  const failed=new Set(),observed=evidence()
+  const receipt=()=>({...replyFields(text,true,clipped),...observed.fields(),tools_started:task.tools,
+    actual_model:null,failed_tools:failed.size})
   const {sessionId}=conn
   const task={conn,tools:0,pending:[],manual:process.platform!=='win32'||(app.options.approvalDialog??settings.approvalDialog)===false}
   active.set(run.run_id,task)
@@ -200,20 +205,25 @@ async function execute(run,conn,message,app,shouldOpen){
       }
       const u=m.params?.update
       if(u?.sessionUpdate==='tool_call')task.tools++
-      if(u?.sessionUpdate==='agent_message_chunk'&&u.content?.type==='text')text=(text+u.content.text).slice(-4000)
+      if(u?.sessionUpdate==='agent_message_chunk'&&u.content?.type==='text'){
+        text+=u.content.text
+        if(text.length>replyLimit*2){clipped=true;text=text.slice(-replyLimit*2)}
+      }
       if(u?.status==='failed')failed.add(u.toolCallId)
       if(u?.sessionUpdate==='tool_call'||u?.sessionUpdate==='tool_call_update'){
-        for(const item of u.content||[])if(item.type==='diff'&&item.path)files.add(item.path)
+        if(u.rawInput)observed.tool(u.toolCallId,u.title,u.rawInput)
+        observed.result(u.toolCallId,u.status,u.rawOutput)
+        for(const item of u.content||[])if(item.type==='diff')observed.diff(item.path)
       }
     })
     show()
     const reason=result?.stopReason
     update(run,reason==='cancelled'?'cancelled':reason==='end_turn'?'turn_ended':'incomplete',
-      {reason,summary:text,failed_tools:failed.size,reported_diffs:[...files].slice(0,60)})
+      {reason,...receipt()})
   }catch(e){
     const lost=['EPIPE','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(e.code??e.cause?.code)||
       /断开|stream ended|terminated|fetch failed/i.test(e.message)
-    update(run,'interrupted',{reason:lost?'connection_lost':'adapter_interrupted',error:e.message,
+    update(run,'interrupted',{...receipt(),reason:lost?'connection_lost':'adapter_interrupted',error:e.message,
       next:'未确认执行结果。请先核对助手原会话和实际文件，勿自动重发。'})
   }
   finally{task.dialog?.abort();active.delete(run.run_id);busy.delete(key(run.harness,sessionId))}
@@ -280,7 +290,8 @@ async function dispatch(name,a,signal,requestId){
         }
         const run_id=requestId??randomUUID()
         if(!/^[a-f0-9-]{36}$/.test(run_id)||runs.has(run_id))throw Error('无效或重复的请求编号，请先核对任务历史。')
-        const run={harness,backend,skipped,effort,context_window,preferences,run_id,session_id:conn.sessionId,model:conn.current,cwd,started:new Date().toISOString(),
+        const run={harness,backend,skipped,effort,context_window,preferences,run_id,session_id:conn.sessionId,model:conn.current,
+          requested_model:a.model??null,cwd,started:new Date().toISOString(),
           ...(harness==='codebuddy'?app.webInfo():{})}
         runs.set(run.run_id,run)
         update(run,'running')
@@ -293,6 +304,7 @@ async function dispatch(name,a,signal,requestId){
       }catch(e){busy.delete(lock);throw e}
     }
     case 'wait':return wait(a.run_ids,a.timeout_ms,signal,a.progress)
+    case 'result':return resultPage(get(a.run_id),a)
     case 'history':{
       const cwd=a.cwd&&fs.existsSync(a.cwd)?fs.realpathSync.native(a.cwd):a.cwd
       if(a.native_sessions){
@@ -302,7 +314,7 @@ async function dispatch(name,a,signal,requestId){
         return (await project(cwd,'dsh')).sessions()
       }
       const matching=[...runs.values()].reverse().filter(x=>(!cwd||x.cwd===cwd)&&(!a.harness||x.harness===a.harness))
-      return matching.filter((x,i)=>i<20||active.has(x.run_id)).map(({summary,...x})=>waitingForDialog(x)
+      return matching.filter((x,i)=>i<20||active.has(x.run_id)).map(({summary,reply_digest,tests,changed_files,reported_diffs,...x})=>waitingForDialog(x)
           ?{...x,state:'awaiting_dialog',action:'本机弹窗由用户处理。保持 baton_wait，勿结束对话。'}:x)
     }
     case 'open':{

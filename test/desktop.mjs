@@ -51,6 +51,35 @@ test('only the matching request and its turn supply the receipt',()=>{
   assert.equal(state([...start,row('user/message',user('manual')),answer('reply'),end('completed')]).user_intervened,true)
 })
 
+test('desktop review uses only matching turn source, diffs and recognized tools',()=>{
+  const events=[...start,row('assistant/message',{turn:5,message:{content:[
+    {type:'tool-call',id:'c',name:'pwsh',arguments:JSON.stringify({command:'node --test private.mjs'})},
+    {type:'tool-call',id:'d',name:'bash',arguments:JSON.stringify({command:'npm test && echo unrelated'})}
+  ]}}),row('tool/result',{turn:5,message:{source:{callId:'c'}},meta:{exitCode:0}}),
+  row('tool/result',{turn:5,message:{source:{callId:'d'}},meta:{diffs:[{path:'a.js',text:'do not retain'}]}}),
+  answer('😀'.repeat(4200)),end('completed')]
+  events.at(-2).data.message.source={kind:'model',provider:'vendor',model:'example'}
+  const result=inspect(agent(events),{run_id,offset,receipt_v:2})
+  assert.equal(result.actual_model,'vendor/example')
+  assert.equal(result.summary_truncated,true)
+  assert.equal([...result.summary].length,4000)
+  assert.equal(result.reply_text,'😀'.repeat(4200))
+  assert.equal(state(events).reply_text,undefined)
+  assert.deepEqual(result.changed_files,['a.js'])
+  assert.deepEqual(result.tests,[{runner:'node --test',exit_code:0,status:'exit_zero'}])
+  assert.doesNotMatch(JSON.stringify(result),/private|do not retain|unrelated/)
+})
+
+test('large replies are bounded and legacy coverage is explicit',async()=>{
+  const {replyFields}=await import('../plugins/agent-baton-dsh/receipt.mjs')
+  const {resultPage}=await import('../src/results.mjs')
+  const large=replyFields('x'.repeat(260000))
+  assert.equal(large.reply_truncated,true)
+  assert.equal(large.reply_text.length,256000)
+  assert.equal(resultPage({state:'turn_ended',summary:'old'},{}).coverage,'summary_only')
+  assert.throws(()=>resultPage({state:'running'},{}),/baton_wait/)
+})
+
 test('approval events only change progress and never decide a request',()=>{
   const events=[...start,row('approval/asked',{id:'a'}),row('approval/asked',{id:'b'})]
   assert.equal(state(events).phase,'awaiting_approval')

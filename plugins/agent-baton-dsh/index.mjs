@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {serve,protocol} from './wire.mjs'
+import {evidence,replyFields} from './receipt.mjs'
 
 export const name='agent-baton-dsh'
 export const inject=['workspaceRegistry','sessionController','agents','modelController','llm','sessionQuery']
@@ -22,9 +23,11 @@ function messageSource(message){
 
 // Rebuild a receipt from committed events. A new user turn must never become
 // the answer to an earlier delegation, even across a bridge reload.
-export function inspect(agent,{run_id,offset}){
+export function inspect(agent,{run_id,offset,receipt_v}){
   let seen=false,started=false,other=false,turn,ownedTurn,end,text='',failed=0,tools=0
   const approvals=new Set(),questions=new Set()
+  const evidenceForTurn=evidence()
+  let actual_model=null
   for(const {type,data} of agent.session.snapshotEvents(offset)){
     if(type==='turn/start')turn=data.turn
     if(type==='approval/asked')approvals.add(data.id)
@@ -46,14 +49,20 @@ export function inspect(agent,{run_id,offset}){
     if(started&&data.turn===ownedTurn){
       if(type==='assistant/message'){
         const parts=data.message.content
-        text=parts.filter(p=>p.type==='text').map(p=>p.text).join('').slice(-4000)
+        const src=data.message.source
+        actual_model=src?.provider&&src?.model?modelId(src):null
+        text=parts.filter(p=>p.type==='text').map(p=>p.text).join('')
         for(const block of parts)if(block.type==='tool-call'){
           tools++
+          evidenceForTurn.tool(block.id,block.name,block.arguments)
           if(block.name==='ask_user_question')questions.add(block.id)
         }
       }
       if(type==='tool/result'){
-        questions.delete(data.message?.source?.callId)
+        const id=data.message?.source?.callId??data.message?.toolCallId
+        questions.delete(id)
+        evidenceForTurn.result(id,data.message?.isError?'failed':'completed',data.meta)
+        if(Array.isArray(data.meta?.diffs))for(const diff of data.meta.diffs)evidenceForTurn.diff(diff?.path)
         if(data.message?.isError)failed++
       }
     }
@@ -62,16 +71,18 @@ export function inspect(agent,{run_id,offset}){
       break
     }
   }
-  const fields={summary:text,failed_tools:failed,tools_started:tools,reported_diffs:[],
-    ...(other?{user_intervened:true}:{})}
   if(!seen)return {state:'interrupted',reason:'request_not_found'}
+  if(!end&&agent.status!=='idle'){
+    const phase=approvals.size?'awaiting_approval':questions.size?'awaiting_user':'running'
+    return {state:'running',phase,user_intervened:other,tools_started:tools}
+  }
+  const fields={...replyFields(text,receipt_v===2),failed_tools:failed,tools_started:tools,
+    ...evidenceForTurn.fields(),actual_model,user_intervened:other}
   if(end==='interrupted')return {...fields,state:'interrupted',reason:'desktop_interrupted'}
   if(end==='aborted')return {...fields,state:'cancelled',reason:'cancelled'}
   if(end==='completed'&&started)return {...fields,state:'turn_ended',reason:'end_turn'}
   if(end)return {...fields,state:'incomplete',reason:end}
-  if(agent.status==='idle')return {...fields,state:'interrupted',reason:'missing_turn_end'}
-  const phase=approvals.size?'awaiting_approval':questions.size?'awaiting_user':'running'
-  return {state:'running',phase,user_intervened:other,tools_started:tools}
+  return {...fields,state:'interrupted',reason:'missing_turn_end'}
 }
 
 export function bridge(ctx){

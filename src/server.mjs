@@ -14,12 +14,13 @@ const policy=waitPolicy(settings.waiting)
 const timeout_ms={type:'integer',minimum:1,maximum:3600000,description:'Omit to use the configured wait. Only shorten for an explicit user deadline.'}
 const background={type:'boolean',description:'Omit to follow user settings. True returns a receipt immediately. False waits for the result.'}
 const delivery=policy.background?'Background by default. Return a receipt unless foreground requested.':'Wait by default. Only use background for explicit background work or parallel dispatch.'
-const workflow=policy.instructions+' On needs_input show action to the user. Never approve for them. On turn_ended verify the outcome.'
+const workflow=policy.instructions+' On needs_input show action to the user. Never approve for them. On turn_ended independently verify changes and tests. Use baton_result if a truncated reply is needed.'
 const tools=[
   tool('models','Query available models. ACP may create an empty session. Desktop reads the live catalog. No message is sent. details includes model limits and current session options.',{harness,cwd:string,session_id:string,details:{type:'boolean'}},['cwd']),
   tool('send','Delegate once. '+delivery+' '+workflow+' Follow web_hint for login. Pass requested model ID or keywords verbatim, omit if unspecified. For model_ambiguous ask for an exact ID on the returned harness. Report unsupported options or missing models, never downgrade.',{harness,cwd:string,message:string,session_id:string,model:string,effort,context_window,background,timeout_ms},['cwd','message']),
   tool('wait','Continue a prior delegation. Recheck an interrupted Desktop receipt without replay. If still interrupted, verify the original session and files. Never resend automatically. Block until any turn ends or needs human input. '+workflow,{run_ids:{type:'array',items:string,minItems:1,maxItems:100},timeout_ms},['run_ids']),
   tool('history','Recover lost receipts. Never poll during an active wait. For existing Desktop sessions pass native_sessions=true, harness=dsh and cwd.',{harness,cwd:string,native_sessions:{type:'boolean'}},[]),
+  tool('result','Read saved assistant text for an ended run. Continue at next_offset until null. Check coverage (full, tail or summary_only). No delegation or retry.',{run_id:string,offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:16000}},['run_id']),
   tool('open','CodeBuddy only. Open official Web UI for this project. Select the session if necessary.',{run_id:string}),
   tool('cancel','Request cancellation of the specified run only when explicitly requested.',{run_id:string})
 ]

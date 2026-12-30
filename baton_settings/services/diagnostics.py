@@ -71,9 +71,9 @@ def handshake():
     server = replies[1]["serverInfo"]
     names = {tool["name"] for tool in replies[2]["tools"]}
     if (server["version"] != config.version() or server["name"] != "agent-baton" or
-            names != {"baton_" + k for k in ("models", "send", "wait", "history", "cancel", "open")}):
+            names != {"baton_" + k for k in ("models", "send", "wait", "history", "cancel", "open", "result")}):
         raise ValueError()
-    return Finding("本地 MCP 握手", "正常", "版本一致，6 个工具可用", str(config.ROOT))
+    return Finding("本地 MCP 握手", "正常", f"版本一致，{len(names)} 个工具可用", str(config.ROOT))
 
 
 def host_rows(result, exe):

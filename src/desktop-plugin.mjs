@@ -8,7 +8,7 @@ const name='@local/agent-baton-dsh'
 const plugin=fileURLToPath(new URL('../plugins/agent-baton-dsh',import.meta.url))
 const specs={link:'link:'+plugin.replaceAll('\\','/'),file:'file:./.agent-baton-dsh'}
 const files=['package.json','cordis.patch.yml','index.mjs','wire.mjs','icon.svg',
-  'locale/en.json','locale/zh.json','docs/DETAIL.md','docs/DETAIL.zh.md']
+  'locale/en.json','locale/zh.json','docs/DETAIL.md','docs/DETAIL.zh.md','receipt.mjs']
 const stamp='.agent-baton-copy'
 const stat=p=>fs.lstatSync(p,{throwIfNoEntry:false})
 const same=(a,b)=>path.relative(a,b)===''
@@ -17,11 +17,11 @@ function conflict(){
 }
 
 // Copy only the release files. Never recursively follow a checkout or a junction.
-function contents(root){
+function contents(root,entries=files){
   const hash=createHash('sha256')
   const data=new Map()
   const realRoot=fs.realpathSync.native(root)
-  for(const file of files){
+  for(const file of entries){
     const source=path.join(root,file)
     if(!stat(source)?.isFile()||!same(fs.realpathSync.native(source),path.join(realRoot,file)))
       throw Error('插件文件缺失或不是普通文件：'+file)
@@ -46,7 +46,9 @@ function writeCopy(dest,source){
 function copyDigest(root){
   if(!stat(root)?.isDirectory()||!stat(path.join(root,stamp))?.isFile())conflict()
   // Refuse to replace local additions, modified files and nested links.
-  const expected=new Set([...files,stamp,'docs','locale'])
+  // Pre-0.9.6 copies use the original nine files and their original stamp.
+  const entries=stat(path.join(root,'receipt.mjs'))?files:files.filter(f=>f!=='receipt.mjs')
+  const expected=new Set([...entries,stamp,'docs','locale'])
   for(const sub of ['','docs','locale']){
     for(const entry of fs.readdirSync(path.join(root,sub),{withFileTypes:true})){
       const key=sub?sub+'/'+entry.name:entry.name
@@ -54,7 +56,7 @@ function copyDigest(root){
     }
   }
   if(expected.size)conflict()
-  const {digest}=contents(root)
+  const {digest}=contents(root,entries)
   if(fs.readFileSync(path.join(root,stamp),'utf8')!==digest)conflict()
   return digest
 }
